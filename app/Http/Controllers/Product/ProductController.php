@@ -904,7 +904,7 @@ class ProductController extends Controller
             $targetSlug = !empty($validated['slug']) ? $validated['slug'] : \Illuminate\Support\Str::slug($validated['name'] ?? $product->name);
             $oldSlug = $product->slug;
             if (!empty($oldSlug) && !empty($targetSlug) && $oldSlug !== $targetSlug) {
-                $previousSlugs = is_array($product->previous_slugs) ? $product->previous_slugs : (json_decode($product->previous_slugs, true) ?: []);
+                $previousSlugs = is_array($product->previous_slugs) ? $product->previous_slugs : (!empty($product->previous_slugs) ? (json_decode($product->previous_slugs, true) ?: []) : []);
                 if (!in_array($oldSlug, $previousSlugs)) {
                     $previousSlugs[] = $oldSlug;
                 }
@@ -1037,12 +1037,13 @@ class ProductController extends Controller
                     unset($variantData['id']);
 
                     $variant = null;
-                    if ($vId) {
+                    if ($vId && !in_array($vId, $submittedVariantIds)) {
                         $variant = \App\Models\Product\Variant::find($vId);
                     }
                     if (!$variant && !empty($variantData['sku'])) {
                         $variant = \App\Models\Product\Variant::where('product_id', $product->id)
                             ->where('sku', $variantData['sku'])
+                            ->whereNotIn('id', $submittedVariantIds)
                             ->first();
                     }
 
