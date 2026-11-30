@@ -1599,7 +1599,14 @@ function setThicknessMode(mode) {
         sPanel?.classList.add('hidden');
         mPanel?.classList.remove('hidden');
         if (note) note.textContent = 'Setiap ketebalan menghasilkan variasi harga & SKU tersendiri';
-        if (activeThicknesses.length === 0) activeThicknesses = [25];
+        if (activeThicknesses.length === 0) {
+            const initialTh = singleThickness || parseFloat(document.getElementById('productHeight')?.value) || 25;
+            activeThicknesses = [initialTh];
+            if (!availableThicknesses.includes(initialTh)) {
+                availableThicknesses.push(initialTh);
+                availableThicknesses.sort((a, b) => a - b);
+            }
+        }
         renderMultiThicknessChips();
     } else {
         mBtn?.classList.remove('bg-white', 'text-primary', 'shadow-2xs');
@@ -1826,6 +1833,8 @@ function rebuildCombinations() {
     }
 
     const newRows = [];
+    const usedIds = new Set();
+    const usedSkus = new Set();
 
     sizes.forEach(sizeStr => {
         const dims = parseSizeDimensions(sizeStr);
@@ -1841,12 +1850,32 @@ function rebuildCombinations() {
                 const altKey2 = `${sizeStr}__${compName || ''}__`;
                 const altKey3 = `${sizeStr}____`;
 
-                const cached = rowCache[key] 
-                    || rowCache[altKey1] 
-                    || rowCache[altKey2] 
-                    || (!hasCompleteness ? rowCache[altKey3] : null) 
-                    || variantRows.find(r => r.key === key || (r.size === sizeStr && (r.kelengkapan || '') === (compShort || compName || '')))
+                // 1. First, search for exact cached row matching this exact size, completeness, AND thickness
+                let exactCached = rowCache[key] || rowCache[altKey1];
+                if (!exactCached) {
+                    exactCached = variantRows.find(r => {
+                        if (r.key === key) return true;
+                        const sMatch = r.size === sizeStr;
+                        const cMatch = (r.kelengkapan || '') === (compShort || compName || '');
+                        const rTebal = (r.tebal !== undefined && r.tebal !== null) 
+                            ? parseFloat(r.tebal) 
+                            : ((r.height !== undefined && r.height !== null) ? parseFloat(r.height) : null);
+                        const targetTebal = (thVal !== undefined && thVal !== null) ? parseFloat(thVal) : null;
+                        const tMatch = (!hasThickness || thicknessMode === 'single') 
+                            ? true 
+                            : (rTebal !== null && targetTebal !== null && rTebal === targetTebal);
+                        return sMatch && cMatch && tMatch;
+                    });
+                }
+
+                // 2. Sibling cache (for price / dimension defaults if exactCached doesn't exist)
+                const siblingCached = rowCache[altKey2] 
+                    || (!hasCompleteness ? rowCache[altKey3] : null)
+                    || variantRows.find(r => r.size === sizeStr && (r.kelengkapan || '') === (compShort || compName || ''))
                     || {};
+
+                const cached = exactCached || siblingCached;
+                const isExactMatch = !!exactCached;
 
                 // Default Variant Name
                 let defaultName = sizeStr;
@@ -1861,20 +1890,22 @@ function rebuildCombinations() {
                 // Default SKU
                 const defaultSku = generateAutoSku(sizeStr, compCode, (hasThickness && thicknessMode === 'multi') ? thVal : null);
 
-                // Ensure cached id & SKU only attach if completeness genuinely matches
-                const cachedComp = (cached.kelengkapan || '').toLowerCase();
-                const targetCompName = (compName || '').toLowerCase();
-                const targetCompShort = (compShort || '').toLowerCase();
-                const isExactCompMatch = !hasCompleteness || (cachedComp !== '' && (
-                    cachedComp === targetCompName || 
-                    cachedComp === targetCompShort || 
-                    (cachedComp.includes('full set') && targetCompShort.includes('full set'))
-                ));
+                // Ensure cached id & SKU only attach if exact match (size, comp, and thickness) and not already claimed
+                let resolvedId = (isExactMatch && cached.id && !usedIds.has(cached.id)) ? cached.id : null;
+                let resolvedVariantName = (isExactMatch && cached.variant_name) ? cached.variant_name : defaultName;
+                let resolvedSku = (isExactMatch && cached.sku && !usedSkus.has(cached.sku)) ? cached.sku : defaultSku;
+                let resolvedHasDbSku = isExactMatch ? (cached.has_db_sku || false) : false;
 
-                const resolvedId = isExactCompMatch ? (cached.id || null) : null;
-                const resolvedVariantName = (isExactCompMatch && cached.variant_name) ? cached.variant_name : defaultName;
-                const resolvedSku = (isExactCompMatch && cached.sku) ? cached.sku : defaultSku;
-                const resolvedHasDbSku = isExactCompMatch ? (cached.has_db_sku || false) : false;
+                // Ensure SKU uniqueness across rows
+                if (usedSkus.has(resolvedSku)) {
+                    resolvedSku = generateAutoSku(sizeStr, compCode, (hasThickness && thicknessMode === 'multi') ? thVal : null);
+                    if (usedSkus.has(resolvedSku)) {
+                        resolvedSku = `${resolvedSku}-${thVal || Math.floor(Math.random() * 1000)}`;
+                    }
+                }
+
+                if (resolvedId) usedIds.add(resolvedId);
+                if (resolvedSku) usedSkus.add(resolvedSku);
 
                 const fallbackSellPrice = (document.getElementById('batchSellPrice')?.value && parseFloat(document.getElementById('batchSellPrice').value) > 0)
                     ? parseFloat(document.getElementById('batchSellPrice').value)
@@ -1884,12 +1915,18 @@ function rebuildCombinations() {
                     ? parseFloat(document.getElementById('batchBasePrice').value)
                     : (variantRows.find(r => r.base_price && parseFloat(r.base_price) > 0)?.base_price || fallbackSellPrice || 0);
 
+                const rowHeight = (hasThickness && thicknessMode === 'multi')
+                    ? (thVal || 25)
+                    : (hasThickness ? (singleThickness || 25) : (document.getElementById('productHeight')?.value || 25));
+
+                const rowTebal = hasThickness ? (thicknessMode === 'multi' ? thVal : (singleThickness || 25)) : null;
+
                 newRows.push({
                     key: key,
                     id: resolvedId,
                     size: sizeStr,
                     kelengkapan: compShort || compName || null,
-                    tebal: hasThickness ? (thicknessMode === 'multi' ? thVal : (singleThickness || 25)) : null,
+                    tebal: rowTebal,
                     variant_name: resolvedVariantName,
                     sku: resolvedSku,
                     has_db_sku: resolvedHasDbSku,
@@ -1897,7 +1934,7 @@ function rebuildCombinations() {
                     sell_price: (cached.sell_price !== undefined && cached.sell_price !== '') ? cached.sell_price : fallbackSellPrice,
                     length: cached.length !== undefined && cached.length !== '' ? cached.length : (dims.length || 200),
                     width: cached.width !== undefined && cached.width !== '' ? cached.width : (dims.width || ''),
-                    height: cached.height !== undefined && cached.height !== '' ? cached.height : (hasThickness ? (thicknessMode === 'multi' ? thVal : (singleThickness || 25)) : (document.getElementById('productHeight')?.value || 25)),
+                    height: (isExactMatch && cached.height !== undefined && cached.height !== '') ? cached.height : rowHeight,
                     weight: cached.weight !== undefined && cached.weight !== '' ? cached.weight : (document.getElementById('productWeight')?.value || ''),
                     package_length: cached.package_length !== undefined ? cached.package_length : '',
                     package_width: cached.package_width !== undefined ? cached.package_width : '',
@@ -2832,6 +2869,7 @@ function initVariantsFromBackend() {
 
         const explicitThicknessFalse = existingVariants.some(v => v.attributes && (v.attributes._has_thickness === false || v.attributes._has_thickness === 'false'));
         const explicitThicknessTrue = existingVariants.some(v => v.attributes && (v.attributes._has_thickness === true || v.attributes._has_thickness === 'true'));
+        const explicitMultiMode = existingVariants.some(v => v.attributes && v.attributes._thickness_mode === 'multi');
 
         if (explicitThicknessFalse) {
             hasThickness = false;
@@ -2846,7 +2884,7 @@ function initVariantsFromBackend() {
             activeThicknesses = [];
             singleThickness = null;
         } else {
-            if (detectedHeights.size > 1) {
+            if (detectedHeights.size > 1 || explicitMultiMode) {
                 thicknessMode = 'multi';
                 activeThicknesses = Array.from(detectedHeights).sort((a, b) => a - b);
                 activeThicknesses.forEach(h => {
@@ -2939,7 +2977,9 @@ function initVariantsFromBackend() {
                 compStr = detectCompletenessFromVariantName(v.variant_name) || '';
             }
 
-            const thVal = (thicknessMode === 'multi') ? (v.height || singleThickness) : (singleThickness || v.height || 25);
+            const rawKetebalan = rawAttrs.Ketebalan ? parseFloat(String(rawAttrs.Ketebalan).replace(/[^\d.]/g, '')) : (rawAttrs.height ? parseFloat(rawAttrs.height) : null);
+            const itemHeight = (v.height !== null && v.height !== undefined && parseFloat(v.height) > 0) ? parseFloat(v.height) : (rawKetebalan || singleThickness || 25);
+            const thVal = (thicknessMode === 'multi') ? itemHeight : (singleThickness || itemHeight || 25);
             const key = getCombinationKey(sizeStr, compStr, thVal);
 
             const compObj = compStr ? findCompleteness(compStr) : null;
@@ -2978,8 +3018,12 @@ function initVariantsFromBackend() {
             // Register multiple key aliases into rowCache
             rowCache[key] = rowObj;
             rowCache[`${sizeStr}__${compStr || ''}__${thVal || ''}`] = rowObj;
-            rowCache[`${sizeStr}__${compStr || ''}__`] = rowObj;
-            rowCache[`${sizeStr}____`] = rowObj;
+            if (!rowCache[`${sizeStr}__${compStr || ''}__`]) {
+                rowCache[`${sizeStr}__${compStr || ''}__`] = rowObj;
+            }
+            if (!rowCache[`${sizeStr}____`]) {
+                rowCache[`${sizeStr}____`] = rowObj;
+            }
             if (v.id) rowCache[`id_${v.id}`] = rowObj;
             if (v.variant_name) rowCache[`name_${v.variant_name}`] = rowObj;
 
@@ -3390,11 +3434,14 @@ async function submitProductForm() {
 
         // Build variantsData
         const variantsData = [];
+        const submittedIds = new Set();
+        const submittedSkus = new Set();
+
         activeRows.forEach((v, idx) => {
             const dims = parseSizeDimensions(v.variant_name || v.size || '');
             const finalWidth = (v.width !== '' && v.width !== null) ? parseFloat(v.width) : dims.width;
             const finalLength = (v.length !== '' && v.length !== null) ? parseFloat(v.length) : dims.length;
-            const finalHeight = (v.height !== '' && v.height !== null) ? parseFloat(v.height) : (parseFloat(v.tebal) || parseFloat(document.getElementById('productHeight')?.value) || 25);
+            const finalHeight = (v.height !== '' && v.height !== null) ? parseFloat(v.height) : (parseFloat(v.tebal) || (hasThickness && singleThickness ? parseFloat(singleThickness) : (parseFloat(document.getElementById('productHeight')?.value) || 25)));
             const finalWeight = (v.weight !== '' && v.weight !== null) ? parseFloat(v.weight) : (parseFloat(document.getElementById('productWeight')?.value) || null);
 
             const attrObj = {
@@ -3423,8 +3470,10 @@ async function submitProductForm() {
             // If thickness is enabled, pass Ketebalan & Ukuran attributes for pos-dealer-web
             if (hasThickness) {
                 attrObj['_has_thickness'] = true;
-                if (thicknessMode === 'multi' && v.tebal) {
-                    attrObj['Ketebalan'] = String(v.tebal) + ' cm';
+                attrObj['_thickness_mode'] = thicknessMode;
+                if (thicknessMode === 'multi' && (v.tebal || finalHeight)) {
+                    const thNumber = v.tebal || finalHeight;
+                    attrObj['Ketebalan'] = String(thNumber) + ' cm';
                 } else if (singleThickness) {
                     attrObj['Ketebalan'] = String(singleThickness) + ' cm';
                 }
@@ -3433,9 +3482,26 @@ async function submitProductForm() {
                 delete attrObj['Ketebalan'];
             }
 
+            // Guarantee unique ID and SKU per submitted variant row
+            let rowId = v.id || null;
+            if (rowId && submittedIds.has(rowId)) {
+                rowId = null; // Prevent duplicate ID from overwriting an earlier variant
+            }
+            if (rowId) submittedIds.add(rowId);
+
+            let rowSku = (v.sku || '').trim();
+            if (!rowSku || submittedSkus.has(rowSku)) {
+                const compObj = v.kelengkapan ? findCompleteness(v.kelengkapan) : null;
+                rowSku = generateAutoSku(v.size, compObj ? compObj.code : null, (hasThickness && thicknessMode === 'multi') ? (v.tebal || finalHeight) : null);
+                if (submittedSkus.has(rowSku)) {
+                    rowSku += '-' + (idx + 1);
+                }
+            }
+            submittedSkus.add(rowSku);
+
             variantsData.push({
-                id: v.id || null,
-                sku: (v.sku || '').trim(),
+                id: rowId,
+                sku: rowSku,
                 variant_name: v.variant_name.trim(),
                 base_price: (v.base_price !== '' && v.base_price !== null && !isNaN(parseFloat(v.base_price))) ? parseFloat(v.base_price) : 0,
                 sell_price: (v.sell_price !== '' && v.sell_price !== null && !isNaN(parseFloat(v.sell_price))) ? parseFloat(v.sell_price) : 0,
