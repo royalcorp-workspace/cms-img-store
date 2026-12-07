@@ -52,6 +52,11 @@ class Order extends Model
         'status',
         'jde_push_status',
         'jde_push_date',
+        'jde_so_number',
+        'jde_invoice_number',
+        'jde_rm_number',
+        'jde_rm_status',
+        'jde_rm_pushed_at',
         'payment_method',
         'payment_status',
         'subtotal',
@@ -83,6 +88,8 @@ class Order extends Model
             'order_date' => 'date:Y-m-d',
             'jde_push_date' => 'date:Y-m-d',
             'jde_push_status' => 'integer',
+            'jde_rm_status' => 'integer',
+            'jde_rm_pushed_at' => 'datetime',
             'address_number' => 'integer',
             'status' => 'integer',
             'payment_status' => 'integer',
@@ -376,6 +383,21 @@ class Order extends Model
     public function creditMemos(): HasMany
     {
         return $this->hasMany(\App\Models\CreditMemo::class, 'order_id', 'id');
+    }
+
+    public function jdeCreditMemo(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(JdeCreditMemo::class, 'order_id', 'id')->latest('created_at');
+    }
+
+    public function hasJdeInvoice(): bool
+    {
+        return !empty($this->jde_invoice_number);
+    }
+
+    public function hasJdeRm(): bool
+    {
+        return !empty($this->jde_rm_number) || (int) $this->jde_rm_status === JdeCreditMemo::STATUS_SUCCESS;
     }
 
     public function payment(): \Illuminate\Database\Eloquent\Relations\HasOne

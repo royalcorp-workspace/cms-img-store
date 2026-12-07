@@ -1072,6 +1072,28 @@ class OrderController extends Controller
     }
 
     /**
+     * Push Invoice (RX) & Credit Memo (RM) ke JDE Orchestrator.
+     * Guard memastikan pengecekan hanya memproses order yang belum memiliki Invoice RX di JDE.
+     */
+    public function pushRmToJde(Request $request, string $id, \App\Services\JdeService $jdeService)
+    {
+        $order = Order::with(['items.variant', 'items.product', 'customer', 'store', 'storeChannel', 'voucher'])->findOrFail($id);
+
+        if ((int) $order->jde_push_status !== Order::JDE_STATUS_SUCCESS) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Pesanan #' . $order->order_number . ' belum berhasil Push JDE awal (SO ZO). Silakan Push JDE terlebih dahulu.',
+            ], 422);
+        }
+
+        $actor = auth()->user()->name ?? 'admin';
+        $result = $jdeService->pushRm($order, "manual_action ({$actor})");
+
+        $statusCode = $result['success'] ? 200 : 400;
+        return response()->json($result, $statusCode);
+    }
+
+    /**
      * Sesuaikan status integrasi JDE pesanan secara manual (Belum Di Push / Dalam Antrian / Sudah di Push / Gagal di Push).
      */
     public function updateJdeStatus(Request $request, string $id)
