@@ -429,6 +429,57 @@
                             @endif
                         </div>
                     </div>
+
+                    {{-- Bagian 2: Push Invoice RX & Credit Memo RM JDE --}}
+                    @if((int)$order->jde_push_status === \App\Models\Order\Order::JDE_STATUS_SUCCESS)
+                        @php
+                            $rmVoucherNominal = (float) ($order->product_voucher_discount ?? ($order->voucher_nominal ?? 0));
+                            $rmStatusInt = (int) ($order->jde_rm_status ?? 0);
+                            $needsRmPush = $rmStatusInt !== \App\Models\Order\JdeCreditMemo::STATUS_SUCCESS
+                                && (empty($order->jde_invoice_number) || ($rmVoucherNominal > 0 && empty($order->jde_rm_number)));
+                        @endphp
+                        <div class="p-2.5 bg-surface-container-low rounded-lg border border-outline-variant/40 space-y-2">
+                            <div class="flex items-center justify-between gap-2">
+                                <div class="text-[11px]">
+                                    <div class="font-medium text-on-surface flex items-center gap-1.5">
+                                        <span>Invoice (RX) &amp; Credit Memo (RM)</span>
+                                        @if(!$needsRmPush)
+                                            <span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px] font-bold">Synced</span>
+                                        @elseif($rmStatusInt === 3)
+                                            <span class="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[9px] font-bold">Failed</span>
+                                        @else
+                                            <span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[9px] font-bold">Pending</span>
+                                        @endif
+                                    </div>
+                                    <div class="text-[10px] text-on-surface-variant font-mono mt-0.5">
+                                        ZO: {{ $order->jde_so_number ?? ($order->meta['jde_push_response']['ServiceRequest2']['fs_DATABROWSE_F4201']['data']['gridData']['rowset'][0]['F4201_DOCO'] ?? '-') }}
+                                        @if($order->jde_invoice_number)
+                                            • RX: {{ $order->jde_invoice_number }}
+                                        @endif
+                                        @if($order->jde_rm_number)
+                                            • RM: {{ $order->jde_rm_number }}
+                                        @endif
+                                    </div>
+                                </div>
+                                @if($needsRmPush)
+                                    <button type="button" id="btnPushRmJde" onclick="confirmPushRmToJde('{{ $order->id }}', '{{ $order->order_number }}')" class="px-3 py-1.5 bg-indigo-600 text-white hover:bg-indigo-700 rounded-lg text-xs font-semibold shadow-xs transition-all flex items-center gap-1.5 shrink-0">
+                                        <span class="material-symbols-outlined text-[15px]">receipt_long</span>
+                                        <span>Push RM JDE</span>
+                                    </button>
+                                @else
+                                    <span class="inline-flex items-center gap-1 px-2.5 py-1 bg-surface-container text-on-surface rounded-md text-[11px] font-medium border border-outline-variant/60 shrink-0">
+                                        <span class="material-symbols-outlined text-[13px] text-emerald-600">check</span>
+                                        RX/RM Ready
+                                    </span>
+                                @endif
+                            </div>
+                            @if($rmStatusInt === 3 && !empty($order->meta['jde_rm_error']))
+                                <div class="text-[10px] text-rose-700 bg-rose-50 border border-rose-200 rounded p-1.5">
+                                    {{ $order->meta['jde_rm_error'] }}
+                                </div>
+                            @endif
+                        </div>
+                    @endif
                 </div>
             </div>
 
@@ -1480,6 +1531,87 @@ async function confirmPushToJde(orderId, orderNumber) {
         });
     } else if (confirm(`Jalankan pengiriman manual/retry pesanan #${orderNumber} ke JDE sekarang?`)) {
         doPush();
+    }
+}
+
+async function confirmPushRmToJde(orderId, orderNumber) {
+    const doPushRm = async () => {
+        const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '{{ csrf_token() }}';
+        const btn = document.getElementById('btnPushRmJde');
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<div class="inline-block animate-spin w-3 h-3 border-2 border-white border-t-transparent rounded-full mr-1.5"></div> Memproses...';
+        }
+
+        try {
+            const response = await fetch(`/orders/${orderId}/push-rm-jde`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken
+                }
+            });
+
+            const data = await response.json();
+            if (response.ok && data.success) {
+                if (typeof Swal !== 'undefined') {
+                    Swal.fire({
+                        icon: 'success',
+                        title: 'Push RM JDE Berhasil!',
+                        text: data.message || `Invoice RX / RM untuk #${orderNumber} berhasil diproses.`,
+                        confirmButtonColor: '#4f46e5'
+                    }).then(() => window.location.reload());
+                } else {
+                    alert(data.message || `Invoice RX / RM untuk #${orderNumber} berhasil diproses.`);
+                    window.location.reload();
+                }
+            } else {
+                const errMsg = data.message || 'Gagal melakukan Push RM JDE.';
+                if (typeof Swal !== 'undefined') {
+                    Swal.fire({
+                        icon: 'error',
+                        title: 'Gagal Push RM JDE',
+                        text: errMsg,
+                        confirmButtonColor: '#4f46e5'
+                    });
+                } else {
+                    alert(errMsg);
+                }
+            }
+        } catch (err) {
+            console.error(err);
+            const errNet = 'Terjadi kesalahan jaringan saat menghubungi endpoint Push RM JDE.';
+            if (typeof Swal !== 'undefined') {
+                Swal.fire({ icon: 'error', title: 'Gangguan Koneksi', text: errNet, confirmButtonColor: '#4f46e5' });
+            } else {
+                alert(errNet);
+            }
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = '<span class="material-symbols-outlined text-[15px]">receipt_long</span><span>Push RM JDE</span>';
+            }
+        }
+    };
+
+    if (typeof Swal !== 'undefined') {
+        Swal.fire({
+            icon: 'question',
+            title: 'Push Invoice (RX) & RM JDE?',
+            html: `Sistem akan mengecek apakah pesanan <b>#${orderNumber}</b> belum memiliki Invoice (RX) di JDE, lalu memproses dokumen RX &amp; RM. Lanjutkan?`,
+            showCancelButton: true,
+            confirmButtonColor: '#4f46e5',
+            cancelButtonColor: '#64748b',
+            confirmButtonText: 'Ya, Push RM JDE',
+            cancelButtonText: 'Batal'
+        }).then((result) => {
+            if (result.isConfirmed) {
+                doPushRm();
+            }
+        });
+    } else if (confirm(`Proses Push Invoice (RX) & RM JDE untuk #${orderNumber}?`)) {
+        doPushRm();
     }
 }
 

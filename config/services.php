@@ -60,6 +60,10 @@ return [
             ? rtrim(env('JDE_HOST'), '/') . '/' . ltrim(env('JDE_ENDPOINT_PUSH_ORDER', '/jderest/v3/orchestrator/ORCH_POS_INSERT_V1'), '/')
             : null,
         'endpoint_push_order' => env('JDE_ENDPOINT_PUSH_ORDER', '/jderest/v3/orchestrator/ORCH_POS_INSERT_V1'),
+        'endpoint_push_rm' => env('JDE_ENDPOINT_PUSH_RM', '/jderest/v3/orchestrator/ORCH_POS_PUSH_RM_V1'),
+        'doc_company' => env('JDE_DOC_COMPANY', '11000'),
+        'channel_code' => env('JDE_CHANNEL_CODE', '13'),
+        'channel_desc' => env('JDE_CHANNEL_DESC', 'ONLINE'),
         'endpoint_item_master' => env('JDE_ENDPOINT_ITEM_MASTER', '/jderest/v3/orchestrator/POS_ITEM_MASTER'),
         'endpoint_base_price' => env('JDE_ENDPOINT_BASE_PRICE', '/jderest/v3/orchestrator/POS_BASE_PRICE'),
         'endpoint_branch' => env('JDE_ENDPOINT_BRANCH', '/jderest/v3/orchestrator/POS_ITEM_BRANCH'),

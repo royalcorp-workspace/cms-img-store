@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Models\Order\JdeCreditMemo;
 use App\Models\Order\Order;
 use App\Models\Store\Store;
 use App\Models\Store\StoreChannel;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -351,6 +353,12 @@ class JdeService
             if ($isOk) {
                 $order->jde_push_status = Order::JDE_STATUS_SUCCESS;
                 $order->jde_push_date = now()->format('Y-m-d');
+                if (empty($order->jde_so_number)) {
+                    $soDocNumber = $this->extractSoNumberFromResponse($responseData);
+                    if ($soDocNumber) {
+                        $order->jde_so_number = $soDocNumber;
+                    }
+                }
                 unset($meta['jde_push_error']);
 
                 $this->logJde('info', 'Push Order Success', [
@@ -573,5 +581,313 @@ class JdeService
         $msg = preg_replace('/:\s*at\s+[a-zA-Z0-9_\.\(<>\/:\s]+$/i', '', $msg);
 
         return trim($msg);
+    }
+
+    /**
+     * Ambil nomor Sales Order (ZO) dari response ORCH_POS_INSERT_V1 (ServiceRequest2 F4201).
+     */
+    public function extractSoNumberFromResponse($responseData): ?string
+    {
+        if (!is_array($responseData)) {
+            return null;
+        }
+
+        $rowset = $responseData['ServiceRequest2']['fs_DATABROWSE_F4201']['data']['gridData']['rowset'] ?? [];
+        if (is_array($rowset) && !empty($rowset[0]['F4201_DOCO'])) {
+            return (string) $rowset[0]['F4201_DOCO'];
+        }
+
+        return null;
+    }
+
+    /**
+     * Ekstrak nomor RX / RM secara aman dari root response maupun nested ConnectorRequest / ServiceRequest.
+     * Hanya menerima nilai numerik positif dan mengabaikan metadata kolom grid ("columns").
+     */
+    protected function extractRmFieldFromResponse($responseData, array $keys): ?string
+    {
+        if (!is_array($responseData)) {
+            return null;
+        }
+
+        foreach ($keys as $key) {
+            if (isset($responseData[$key])) {
+                $candidate = trim((string) $responseData[$key]);
+                if ($candidate !== '' && is_numeric($candidate) && (int) $candidate > 0) {
+                    return $candidate;
+                }
+            }
+        }
+
+        foreach ($responseData as $k => $val) {
+            if ($k === 'columns') {
+                continue;
+            }
+            if (is_array($val)) {
+                $found = $this->extractRmFieldFromResponse($val, $keys);
+                if ($found !== null) {
+                    return $found;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Susun payload untuk Push Invoice RX & Credit Memo RM ke JDE (Format RM IMG.xlsx).
+     */
+    public function buildRmPayload(Order $order): array
+    {
+        $order->loadMissing(['items.variant', 'items.product', 'customer', 'store', 'storeChannel', 'voucher']);
+
+        $soNumber = $order->jde_so_number ?: $this->extractSoNumberFromResponse($order->meta['jde_push_response'] ?? null);
+        if (!empty($soNumber) && empty($order->jde_so_number)) {
+            $order->jde_so_number = $soNumber;
+            $order->saveQuietly();
+        }
+
+        $firstItem = $order->items->first();
+        $remarkSku = $firstItem
+            ? (method_exists($firstItem, 'getJdeItemNumber') ? (string) $firstItem->getJdeItemNumber() : (string) ($firstItem->sku ?? ''))
+            : '';
+
+        $voucherNominal = (float) ($order->product_voucher_discount ?? ($order->voucher_nominal ?? 0));
+        $ppnRateOrder = (float) ($order->ppn_rate ?? config('services.tax.ppn_rate', 11.0));
+        $voucherDpp = 0.0;
+        $voucherPpn = 0.0;
+        if ($voucherNominal > 0) {
+            $voucherDpp = round($voucherNominal / (1 + ($ppnRateOrder / 100)), 2);
+            $voucherPpn = round($voucherNominal - $voucherDpp, 2);
+        }
+
+        $invoiceDate = now()->format('Y-m-d');
+        $dueDate = now()->addMonths(2)->format('Y-m-d');
+
+        $businessUnit = (string) ($order->business_unit ?: config('services.jde.business_unit', ''));
+        $customerNumber = (string) ($order->address_number ?: ($order->customer?->address_number ?: config('services.jde.address_number', '')));
+
+        return [
+            'username' => (string) config('services.jde.username', env('JDE_USERNAME', 'UDO')),
+            'password' => (string) config('services.jde.password', env('JDE_PASSWORD', 'udoroyal')),
+            'environment' => (string) config('services.jde.environment', env('JDE_ENVIRONMENT', 'JPY920')),
+            'role' => (string) config('services.jde.role', env('JDE_ROLE', '*ALL')),
+            'doc_type' => 'RM',
+            'doc_company' => (string) config('services.jde.doc_company', '11000'),
+            'business_unit' => $businessUnit,
+            'customer_number' => $customerNumber,
+            'invoice_date' => $invoiceDate,
+            'due_date' => $dueDate,
+            'gl_date' => $invoiceDate,
+            'discount_due_date' => $invoiceDate,
+            'remark_sku' => trim($remarkSku),
+            'gross_amount' => $voucherNominal > 0 ? -abs((int) round($voucherNominal)) : 0,
+            'open_amount' => $voucherNominal > 0 ? -abs((int) round($voucherNominal)) : 0,
+            'taxable_amount' => $voucherDpp > 0 ? -abs((int) round($voucherDpp)) : 0,
+            'tax_amount' => $voucherPpn > 0 ? -abs((int) round($voucherPpn)) : 0,
+            'currency' => 'IDR',
+            'reference' => 'VOUCHER IMG',
+            'channel_code' => (string) config('services.jde.channel_code', '13'),
+            'channel_desc' => (string) config('services.jde.channel_desc', 'ONLINE'),
+            'so_doc_number' => (string) ($soNumber ?? ''),
+            'so_doc_type' => 'ZO',
+            'shipment_number' => (string) ($order->jde_invoice_number ?? ''),
+            'order_number_img' => ltrim((string) $order->order_number, '#'),
+            'voucher_code' => $order->voucher?->code ?? ($order->meta['voucher_code'] ?? ''),
+            'has_voucher' => $voucherNominal > 0,
+            'only_if_no_invoice' => empty($order->jde_invoice_number),
+        ];
+    }
+
+    /**
+     * Eksekusi Push Invoice RX & Credit Memo RM ke JDE Orchestrator.
+     * Guard: memastikan pengecekan hanya memproses data yang belum memiliki Invoice RX / RM di JDE.
+     */
+    public function pushRm(Order $order, string $actor = 'manual_action'): array
+    {
+        // 1. Guard: Order wajib sudah sukses Push JDE awal (memiliki SO ZO)
+        if ((int) $order->jde_push_status !== Order::JDE_STATUS_SUCCESS) {
+            return [
+                'success' => false,
+                'message' => 'Pesanan #' . $order->order_number . ' belum berhasil di-push ke JDE (SO ZO belum terbentuk). Silakan Push JDE terlebih dahulu.',
+            ];
+        }
+
+        // 2. Guard idempotency: jika Push RM sudah sukses atau Invoice RX & RM sudah terisi, jangan kirim ulang
+        $voucherNominal = (float) ($order->product_voucher_discount ?? ($order->voucher_nominal ?? 0));
+        if ((int) $order->jde_rm_status === JdeCreditMemo::STATUS_SUCCESS || (!empty($order->jde_invoice_number) && ($voucherNominal <= 0 || !empty($order->jde_rm_number)))) {
+            return [
+                'success' => true,
+                'already_sent' => true,
+                'message' => 'Push RM JDE sudah tercatat berhasil untuk pesanan #' . $order->order_number . (!empty($order->jde_invoice_number) ? ' (RX: ' . $order->jde_invoice_number . ')' : '') . (!empty($order->jde_rm_number) ? ' (RM: ' . $order->jde_rm_number . ')' : '') . '.',
+                'jde_invoice_number' => $order->jde_invoice_number,
+                'jde_rm_number' => $order->jde_rm_number,
+                'jde_rm_status' => (int) $order->jde_rm_status,
+            ];
+        }
+
+        $payload = $this->buildRmPayload($order);
+        if (empty($payload['so_doc_number'])) {
+            return [
+                'success' => false,
+                'message' => 'Nomor Sales Order JDE (ZO) tidak ditemukan pada pesanan #' . $order->order_number . '. Pastikan Push JDE awal mengembalikan F4201_DOCO.',
+            ];
+        }
+
+        $order->jde_rm_status = JdeCreditMemo::STATUS_PROCESSING;
+        $order->saveQuietly();
+
+        $logPayload = $payload;
+        if (!empty($logPayload['password'])) {
+            $logPayload['password'] = '********';
+        }
+
+        $host = config('services.jde.host', env('JDE_HOST'));
+        $endpoint = !empty($host)
+            ? rtrim($host, '/') . '/' . ltrim((string) config('services.jde.endpoint_push_rm', '/jderest/v3/orchestrator/ORCH_POS_PUSH_RM_V1'), '/')
+            : null;
+        $timeout = (int) config('services.jde.timeout', 120);
+
+        if (empty($endpoint) && !config('services.jde.mock', false)) {
+            $order->jde_rm_status = JdeCreditMemo::STATUS_FAILED;
+            $order->saveQuietly();
+            return [
+                'success' => false,
+                'message' => 'Konfigurasi JDE_HOST belum diset pada environment (.env).',
+            ];
+        }
+
+        $this->logJde('info', 'Push RM/RX Initiated', [
+            'order_number' => $order->order_number,
+            'order_id' => $order->id,
+            'actor' => $actor,
+            'endpoint' => $endpoint,
+            'payload' => $logPayload,
+        ]);
+
+        try {
+            $isOk = false;
+            $responseData = null;
+
+            if (config('services.jde.mock', false)) {
+                $isOk = true;
+                $mockSeed = substr(preg_replace('/\D/', '', (string) $payload['so_doc_number']) ?: date('His'), -6);
+                $responseData = [
+                    'mock' => true,
+                    'jde__status' => 'SUCCESS',
+                    'rx_doc_number' => $order->jde_invoice_number ?: ('265' . str_pad($mockSeed, 5, '0', STR_PAD_LEFT)),
+                    'rm_doc_number' => $voucherNominal > 0 ? ('264' . str_pad($mockSeed, 5, '0', STR_PAD_LEFT)) : null,
+                ];
+            } else {
+                $response = Http::withoutVerifying()
+                    ->timeout($timeout)
+                    ->withHeaders([
+                        'Accept' => '*/*',
+                        'Content-Type' => 'application/json',
+                        'Cache-Control' => 'no-cache',
+                    ])
+                    ->withBody(json_encode($payload, JSON_UNESCAPED_SLASHES), 'application/json')
+                    ->post($endpoint);
+
+                $responseData = $response->json();
+                $isOk = $response->successful() && (!is_array($responseData) || empty($responseData['hasErrors']));
+            }
+
+            if ($isOk) {
+                $rxNumber = $this->extractRmFieldFromResponse($responseData, ['rx_doc_number', 'existing_rx_doc', 'shipment_number', 'no_rx', 'F03B11_DOC'])
+                    ?: (string) ($order->jde_invoice_number ?? '');
+                $rmNumber = $this->extractRmFieldFromResponse($responseData, ['rm_doc_number', 'credit_memo_doc', 'document_number', 'no_rm'])
+                    ?: (string) ($order->jde_rm_number ?? '');
+
+                DB::transaction(function () use ($order, $payload, $logPayload, $responseData, $rxNumber, $rmNumber, $voucherNominal) {
+                    $order->jde_invoice_number = $rxNumber ?: $order->jde_invoice_number;
+                    $order->jde_rm_number = $rmNumber ?: $order->jde_rm_number;
+                    $order->jde_rm_status = JdeCreditMemo::STATUS_SUCCESS;
+                    $order->jde_rm_pushed_at = now();
+                    $meta = $order->meta ?? [];
+                    $meta['jde_rm_response'] = $responseData;
+                    unset($meta['jde_rm_error']);
+                    $order->meta = $meta;
+                    $order->save();
+
+                    JdeCreditMemo::updateOrCreate(
+                        ['order_id' => $order->id],
+                        [
+                            'order_number' => $payload['order_number_img'],
+                            'voucher_id' => $order->voucher_id,
+                            'voucher_code' => $payload['voucher_code'] ?: null,
+                            'doc_type' => 'RM',
+                            'doc_company' => $payload['doc_company'],
+                            'business_unit' => $payload['business_unit'],
+                            'customer_number' => $payload['customer_number'],
+                            'jde_so_number' => $payload['so_doc_number'],
+                            'jde_invoice_number' => $rxNumber ?: null,
+                            'jde_rm_number' => $rmNumber ?: null,
+                            'remark_sku' => $payload['remark_sku'] ?: null,
+                            'gross_amount' => abs($voucherNominal),
+                            'taxable_amount' => abs((float) $payload['taxable_amount']),
+                            'tax_amount' => abs((float) $payload['tax_amount']),
+                            'reference' => $payload['reference'],
+                            'channel_code' => $payload['channel_code'],
+                            'channel_desc' => $payload['channel_desc'],
+                            'invoice_date' => $payload['invoice_date'],
+                            'due_date' => $payload['due_date'],
+                            'status' => JdeCreditMemo::STATUS_SUCCESS,
+                            'error_message' => null,
+                            'pushed_at' => now(),
+                            'meta' => [
+                                'request' => $logPayload,
+                                'response' => $responseData,
+                            ],
+                        ]
+                    );
+                });
+
+                $this->logJde('info', 'Push RM/RX Success', [
+                    'order_number' => $order->order_number,
+                    'jde_so_number' => $payload['so_doc_number'],
+                    'jde_invoice_number' => $rxNumber,
+                    'jde_rm_number' => $rmNumber,
+                ]);
+
+                return [
+                    'success' => true,
+                    'message' => 'Push RM JDE berhasil untuk #' . $order->order_number . ($rxNumber ? " (RX: {$rxNumber}" . ($rmNumber ? ", RM: {$rmNumber})" : ')') : '.'),
+                    'jde_invoice_number' => $rxNumber,
+                    'jde_rm_number' => $rmNumber,
+                    'jde_rm_status' => JdeCreditMemo::STATUS_SUCCESS,
+                ];
+            }
+
+            $errMsg = $this->extractErrorMessage($responseData, isset($response) ? $response->body() : null, isset($response) ? $response->status() : 500);
+            $order->jde_rm_status = JdeCreditMemo::STATUS_FAILED;
+            $meta = $order->meta ?? [];
+            $meta['jde_rm_error'] = $errMsg;
+            $order->meta = $meta;
+            $order->save();
+
+            return [
+                'success' => false,
+                'message' => 'Gagal Push RM JDE: ' . $errMsg,
+                'error' => $errMsg,
+            ];
+        } catch (\Throwable $e) {
+            $order->jde_rm_status = JdeCreditMemo::STATUS_FAILED;
+            $meta = $order->meta ?? [];
+            $meta['jde_rm_error'] = $e->getMessage();
+            $order->meta = $meta;
+            $order->save();
+
+            $this->logJde('error', 'Push RM/RX Exception', [
+                'order_number' => $order->order_number,
+                'error' => $e->getMessage(),
+            ]);
+
+            return [
+                'success' => false,
+                'message' => 'Koneksi JDE bermasalah saat Push RM: ' . $e->getMessage(),
+                'error' => $e->getMessage(),
+            ];
+        }
     }
 }
