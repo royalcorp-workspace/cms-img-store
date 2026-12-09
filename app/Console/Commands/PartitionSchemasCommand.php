@@ -14,7 +14,7 @@ class PartitionSchemasCommand extends Command
      *
      * @var string
      */
-    protected $signature = 'db:partition-schemas {--force : Force schema creation and table migration} {--clean-only : Only remove duplicate tables from public schema}';
+    protected $signature = 'db:partition-schemas {--force : Force schema creation and table migration} {--clean-only : Only remove duplicate tables from public schema} {--dry-run : Simulasi tanpa mengubah database}';
 
     /**
      * The console command description.
@@ -54,6 +54,7 @@ class PartitionSchemasCommand extends Command
             'credit_memos',
             'invoice_items',
             'invoices',
+            'jde_credit_memos',
             'order_items',
             'order_logs',
             'order_voids',
@@ -306,6 +307,11 @@ class PartitionSchemasCommand extends Command
 
                     if (!$existsInTarget) {
                         // Tabel hanya ada di public -> Pindahkan ke domain schema
+                        if ($this->option('dry-run')) {
+                            $this->line("   - [DRY-RUN] [public.{$table}] -> <info>akan dipindahkan ke [{$targetSchema}.{$table}]</info>");
+                            $totalMoved++;
+                            continue;
+                        }
                         try {
                             DB::statement("ALTER TABLE \"public\".\"{$table}\" SET SCHEMA \"{$targetSchema}\"");
                             $this->line("   - [public.{$table}] -> <info>[{$targetSchema}.{$table}] (MOVED)</info>");
@@ -315,6 +321,13 @@ class PartitionSchemasCommand extends Command
                         }
                     } else {
                         // Tabel SUDAH ADA di domain schema -> Hapus duplikat lama di public
+                        if ($this->option('dry-run')) {
+                            $pubCount = DB::table("public.{$table}")->count();
+                            $tgtCount = DB::table("{$targetSchema}.{$table}")->count();
+                            $this->line("   - [DRY-RUN] [public.{$table}] ({$pubCount} rows) -> <comment>akan dihapus dari public (sudah ada di {$targetSchema}.{$table}: {$tgtCount} rows)</comment>");
+                            $totalCleaned++;
+                            continue;
+                        }
                         try {
                             DB::statement("DROP TABLE \"public\".\"{$table}\" CASCADE");
                             $this->line("   - [public.{$table}] -> <comment>Dihapus dari public (sudah ada di {$targetSchema}.{$table})</comment>");
