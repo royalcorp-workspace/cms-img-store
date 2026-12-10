@@ -18,6 +18,7 @@ trait HasSchemaTable
 
         // Product domain
         'App\Models\Product\\' => 'finish_goods',
+        'App\Models\Reff' => 'finish_goods',
 
         // Sales domain
         'App\Models\Order\\' => 'sales',
