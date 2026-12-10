@@ -111,7 +111,7 @@ class OrderLog extends Model
 
     protected function formatStatusValue(string $val, ?string $action): string
     {
-        if ($action === 'status_changed') {
+        if (in_array($action, ['status_changed', 'created'], true)) {
             return match ((int) $val) {
                 0 => 'Draft',
                 1 => 'Menunggu Konfirmasi',
