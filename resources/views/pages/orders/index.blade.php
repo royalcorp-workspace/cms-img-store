@@ -199,12 +199,38 @@
                             </td>
                             <td class="px-gutter py-4 font-body-md text-body-md text-on-surface font-medium">Rp{{ number_format($order->total, 2, ',', '.') }}</td>
                             <td class="px-gutter py-4 text-center">
-                                @can('orders.show')
-                                    <a href="{{ route('orders.show', $order->id) }}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-outline-variant bg-surface-container-lowest hover:bg-surface-container hover:border-primary text-xs font-semibold text-primary transition-all shadow-2xs" title="Lihat Detail Pesanan">
-                                        <span class="material-symbols-outlined text-[16px]">visibility</span>
-                                        <span>Detail</span>
-                                    </a>
-                                @endcan
+                                @php
+                                    $canPushJde = (int)$order->jde_push_status !== \App\Models\Order\Order::JDE_STATUS_SUCCESS
+                                        && (int)$order->jde_push_status !== \App\Models\Order\Order::JDE_STATUS_PROCESSING
+                                        && $order->isPaidOrStarted();
+
+                                    $rmVoucherNominal = (float) ($order->product_voucher_discount ?? ($order->voucher_nominal ?? 0));
+                                    $rmStatusInt = (int) ($order->jde_rm_status ?? 0);
+                                    $canPushRm = (int)$order->jde_push_status === \App\Models\Order\Order::JDE_STATUS_SUCCESS
+                                        && $rmStatusInt !== \App\Models\Order\JdeCreditMemo::STATUS_SUCCESS
+                                        && (empty($order->jde_invoice_number) || ($rmVoucherNominal > 0 && empty($order->jde_rm_number)));
+                                @endphp
+                                <div class="inline-flex items-center justify-center gap-1.5 whitespace-nowrap">
+                                    @if($canPushJde)
+                                        @php $isRetryJde = (int)$order->jde_push_status === \App\Models\Order\Order::JDE_STATUS_FAILED; @endphp
+                                        <button type="button" onclick="confirmPushToJdeList(this, '{{ $order->id }}', '{{ $order->order_number }}')" class="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border text-[11px] font-semibold transition-all shadow-2xs cursor-pointer whitespace-nowrap {{ $isRetryJde ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100 hover:border-rose-300' : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100 hover:border-blue-300' }}" title="{{ $isRetryJde ? 'Retry Push Order ke JDE' : 'Push Order ke JDE' }}">
+                                            <span class="material-symbols-outlined text-[15px]">{{ $isRetryJde ? 'refresh' : 'cloud_upload' }}</span>
+                                            <span>{{ $isRetryJde ? 'Retry JDE' : 'Push JDE' }}</span>
+                                        </button>
+                                    @endif
+                                    @if($canPushRm)
+                                        <button type="button" onclick="confirmPushRmToJdeList(this, '{{ $order->id }}', '{{ $order->order_number }}')" class="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 hover:border-indigo-300 text-[11px] font-semibold transition-all shadow-2xs cursor-pointer whitespace-nowrap" title="Push Invoice (RX) &amp; RM JDE">
+                                            <span class="material-symbols-outlined text-[15px]">receipt_long</span>
+                                            <span>Push RM</span>
+                                        </button>
+                                    @endif
+                                    @can('orders.show')
+                                        <a href="{{ route('orders.show', $order->id) }}" class="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-outline-variant/80 bg-surface-container-lowest hover:bg-surface-container hover:border-primary/60 text-[11px] font-semibold text-primary transition-all shadow-2xs whitespace-nowrap" title="Lihat Detail Pesanan">
+                                            <span class="material-symbols-outlined text-[15px]">visibility</span>
+                                            <span>Detail</span>
+                                        </a>
+                                    @endcan
+                                </div>
                             </td>
                         </tr>
                     @empty
@@ -304,5 +330,106 @@
     document.getElementById('endDate').addEventListener('change', function() {
         window.location.href = buildUrl();
     });
+
+    async function executeOrderJdeAction({ btn, url, confirmTitle, confirmHtml, confirmBtnText, successTitle, errorTitle, networkErrorText }) {
+        const doRequest = async () => {
+            const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '{{ csrf_token() }}';
+            const originalHtml = btn ? btn.innerHTML : '';
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '<div class="inline-block animate-spin w-3 h-3 border-2 border-white border-t-transparent rounded-full mr-1"></div> Memproses...';
+            }
+
+            try {
+                const response = await fetch(url, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': csrfToken
+                    }
+                });
+                const data = await response.json();
+
+                if (response.ok && data.success) {
+                    if (typeof Swal !== 'undefined') {
+                        Swal.fire({
+                            icon: 'success',
+                            title: successTitle,
+                            text: data.message || successTitle,
+                            confirmButtonColor: '#4f46e5'
+                        }).then(() => window.location.reload());
+                    } else {
+                        alert(data.message || successTitle);
+                        window.location.reload();
+                    }
+                } else {
+                    const errMsg = data.message || errorTitle;
+                    if (typeof Swal !== 'undefined') {
+                        Swal.fire({ icon: 'error', title: errorTitle, text: errMsg, confirmButtonColor: '#4f46e5' });
+                    } else {
+                        alert(errMsg);
+                    }
+                }
+            } catch (err) {
+                console.error(err);
+                if (typeof Swal !== 'undefined') {
+                    Swal.fire({ icon: 'error', title: 'Gangguan Koneksi', text: networkErrorText, confirmButtonColor: '#4f46e5' });
+                } else {
+                    alert(networkErrorText);
+                }
+            } finally {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.innerHTML = originalHtml;
+                }
+            }
+        };
+
+        if (typeof Swal !== 'undefined') {
+            Swal.fire({
+                icon: 'question',
+                title: confirmTitle,
+                html: confirmHtml,
+                showCancelButton: true,
+                confirmButtonColor: '#4f46e5',
+                cancelButtonColor: '#64748b',
+                confirmButtonText: confirmBtnText,
+                cancelButtonText: 'Batal'
+            }).then((result) => {
+                if (result.isConfirmed) {
+                    doRequest();
+                }
+            });
+        } else if (confirm(confirmTitle)) {
+            doRequest();
+        }
+    }
+
+    function confirmPushToJdeList(btn, orderId, orderNumber) {
+        executeOrderJdeAction({
+            btn,
+            url: `/orders/${orderId}/push-to-jde`,
+            confirmTitle: 'Kirim / Retry ke JDE?',
+            confirmHtml: `Jalankan pengiriman manual/retry ke JDE sekarang untuk pesanan <b>#${orderNumber}</b>?`,
+            confirmBtnText: 'Ya, Kirim Sekarang',
+            successTitle: 'Berhasil Push ke JDE!',
+            errorTitle: 'Gagal Push ke JDE',
+            networkErrorText: 'Terjadi kesalahan jaringan saat menghubungi endpoint JDE.'
+        });
+    }
+
+    function confirmPushRmToJdeList(btn, orderId, orderNumber) {
+        executeOrderJdeAction({
+            btn,
+            url: `/orders/${orderId}/push-rm-jde`,
+            confirmTitle: 'Push Invoice (RX) & RM JDE?',
+            confirmHtml: `Sistem akan mengecek apakah pesanan <b>#${orderNumber}</b> belum memiliki Invoice (RX) di JDE, lalu memproses dokumen RX &amp; RM. Lanjutkan?`,
+            confirmBtnText: 'Ya, Push RM JDE',
+            successTitle: 'Push RM JDE Berhasil!',
+            errorTitle: 'Gagal Push RM JDE',
+            networkErrorText: 'Terjadi kesalahan jaringan saat menghubungi endpoint Push RM JDE.'
+        });
+    }
     </script>
 @endsection
