@@ -676,6 +676,8 @@ class JdeService
             'doc_company' => (string) config('services.jde.doc_company', '11000'),
             'business_unit' => $businessUnit,
             'customer_number' => $customerNumber,
+            'parent_number' => $customerNumber,
+            'payor_number' => $customerNumber,
             'invoice_date' => $invoiceDate,
             'due_date' => $dueDate,
             'gl_date' => $invoiceDate,
@@ -696,6 +698,7 @@ class JdeService
             'voucher_code' => $order->voucher?->code ?? ($order->meta['voucher_code'] ?? ''),
             'has_voucher' => $voucherNominal > 0,
             'only_if_no_invoice' => empty($order->jde_invoice_number),
+            'require_rx_before_rm' => true,
         ];
     }
 
@@ -770,12 +773,27 @@ class JdeService
             $responseData = null;
 
             if (config('services.jde.mock', false)) {
+                if (empty($order->jde_invoice_number)) {
+                    $errMsg = "Belum ada Surat Jalan (SJ) / PPB / Invoice (RX) di JDE untuk SO #{$payload['so_doc_number']}. RM tidak dapat dibuat sebelum SJ & PPB terbit.";
+                    $order->jde_rm_status = JdeCreditMemo::STATUS_FAILED;
+                    $meta = $order->meta ?? [];
+                    $meta['jde_rm_error'] = $errMsg;
+                    $order->meta = $meta;
+                    $order->save();
+
+                    return [
+                        'success' => false,
+                        'message' => 'Gagal Push RM JDE: ' . $errMsg,
+                        'error' => $errMsg,
+                    ];
+                }
+
                 $isOk = true;
                 $mockSeed = substr(preg_replace('/\D/', '', (string) $payload['so_doc_number']) ?: date('His'), -6);
                 $responseData = [
                     'mock' => true,
                     'jde__status' => 'SUCCESS',
-                    'rx_doc_number' => $order->jde_invoice_number ?: ('265' . str_pad($mockSeed, 5, '0', STR_PAD_LEFT)),
+                    'rx_doc_number' => $order->jde_invoice_number,
                     'rm_doc_number' => $voucherNominal > 0 ? ('264' . str_pad($mockSeed, 5, '0', STR_PAD_LEFT)) : null,
                 ];
             } else {
@@ -798,6 +816,21 @@ class JdeService
                     ?: (string) ($order->jde_invoice_number ?? '');
                 $rmNumber = $this->extractRmFieldFromResponse($responseData, ['rm_doc_number', 'credit_memo_doc', 'document_number', 'no_rm'])
                     ?: (string) ($order->jde_rm_number ?? '');
+
+                if (empty($rxNumber)) {
+                    $errMsg = "Invoice (RX) / Shipment Number belum terbentuk di JDE untuk SO #{$payload['so_doc_number']}. Pastikan proses SJ & PPB sudah selesai sebelum membuat RM.";
+                    $order->jde_rm_status = JdeCreditMemo::STATUS_FAILED;
+                    $meta = $order->meta ?? [];
+                    $meta['jde_rm_error'] = $errMsg;
+                    $order->meta = $meta;
+                    $order->save();
+
+                    return [
+                        'success' => false,
+                        'message' => 'Gagal Push RM JDE: ' . $errMsg,
+                        'error' => $errMsg,
+                    ];
+                }
 
                 DB::transaction(function () use ($order, $payload, $logPayload, $responseData, $rxNumber, $rmNumber, $voucherNominal) {
                     $order->jde_invoice_number = $rxNumber ?: $order->jde_invoice_number;
