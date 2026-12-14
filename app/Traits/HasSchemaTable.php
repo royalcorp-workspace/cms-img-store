@@ -18,7 +18,6 @@ trait HasSchemaTable
 
         // Product domain
         'App\Models\Product\\' => 'finish_goods',
-        'App\Models\Reff' => 'finish_goods',
 
         // Sales domain
         'App\Models\Order\\' => 'sales',
@@ -65,7 +64,7 @@ trait HasSchemaTable
 
         // Reviews & References
         'App\Models\Review' => 'finish_goods',
-        'App\Models\Reff' => 'finish_goods',
+        'App\Models\Reff' => 'public',
         'App\Models\Menu' => 'user_managements',
     ];
 
