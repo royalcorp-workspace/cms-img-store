@@ -26,6 +26,8 @@ class Store extends Model
         'store_group_id',
         'tier_id',
         'code',
+        'header_business_unit',
+        'item_business_unit',
         'address_number',
         'name',
         'owner_user_id',

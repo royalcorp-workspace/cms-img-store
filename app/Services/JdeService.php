@@ -86,7 +86,11 @@ class JdeService
         if ($channel) {
             $rawCode = trim((string) $channel->code);
             $cleanCode = preg_replace('/-[A-Za-z0-9]+$/', '', $rawCode);
-            $businessUnit = $businessUnit ?: ($cleanCode ?: ($channel->store?->code ?? $channel->store?->group?->code));
+            $businessUnit = $businessUnit ?: (
+                !empty($channel->store?->header_business_unit)
+                    ? trim((string) $channel->store->header_business_unit)
+                    : ($cleanCode ?: ($channel->store?->code ?? $channel->store?->group?->code))
+            );
 
             if (!$addressNumber && !empty($channel->address_number)) {
                 $addressNumber = (int) $channel->address_number;
@@ -96,17 +100,26 @@ class JdeService
             }
         }
 
-        // 4. Dari relasi Store
-        $store = $order->store;
+        // 4. Dari relasi Store (atau fallback Store berdasarkan store_id / address_number)
+        $store = $order->store ?? $channel?->store;
         if (!$store && !empty($order->store_id)) {
             $store = Store::with('group')->find($order->store_id);
         }
         if (!$store && !empty($order->meta['store_id'])) {
             $store = Store::with('group')->find($order->meta['store_id']);
         }
+        if (!$store) {
+            $lookupAn8 = $addressNumber ?: (int) config('services.jde.address_number', env('JDE_ADDRESS_NUMBER', 0));
+            $store = Store::with('group')
+                ->where('deleted', false)
+                ->where('status', true)
+                ->when($lookupAn8 > 0, fn($q) => $q->where('address_number', $lookupAn8))
+                ->first();
+        }
 
         if ($store) {
-            $businessUnit = $businessUnit ?: ($store->code ?? $store->group?->code);
+            $storeHeaderBu = !empty($store->header_business_unit) ? trim((string) $store->header_business_unit) : null;
+            $businessUnit = $businessUnit ?: ($storeHeaderBu ?: ($store->code ?? $store->group?->code));
             if (!$addressNumber && !empty($store->address_number)) {
                 $addressNumber = (int) $store->address_number;
             }
@@ -165,10 +178,13 @@ class JdeService
 
             $harga = ($hargaTanpaPajak == (int) $hargaTanpaPajak) ? (int) $hargaTanpaPajak : round($hargaTanpaPajak, 2);
 
+            $itemBusinessUnit = $this->resolveItemBusinessUnit($item, $order, $store, $secondItemNumber, $businessUnit);
+
             $orderLines[] = [
                 '2nd_item_number' => (string) $secondItemNumber,
                 'qty' => (int) $item->quantity,
                 'harga' => $harga,
+                'business_unit' => $itemBusinessUnit,
             ];
         }
 
@@ -188,12 +204,17 @@ class JdeService
         $environment = config('services.jde.environment', env('JDE_ENVIRONMENT', 'JPY920'));
         $role = config('services.jde.role', env('JDE_ROLE', '*ALL'));
 
+        $storeItemBu = ($store && !empty($store->item_business_unit))
+            ? trim((string) $store->item_business_unit)
+            : $businessUnit;
+
         return [
             'username' => (string) $username,
             'password' => (string) $password,
             'environment' => (string) $environment,
             'role' => (string) $role,
             'business_unit' => $businessUnit,
+            'item_business_unit' => $storeItemBu,
             'address_number' => $addressNumber,
             'keterangan' => $keterangan,
             'voucher_nominal' => $voucherNominal,
@@ -202,6 +223,57 @@ class JdeService
             'voucher_code' => $voucherCode,
             'orderLines' => $orderLines,
         ];
+    }
+
+    /**
+     * Resolve Business Unit (Branch/Plant) untuk level Item/Detail secara dinamis dari Store:
+     * 1. Meta pada OrderItem (`business_unit` / `branch_plant`)
+     * 2. StoreProduct berdasarkan store_id & SKU
+     * 3. Kolom `item_business_unit` pada Master Store (`store.store`)
+     * 4. TemporaryJdeBranch berdasarkan short_item_no (jika tersedia)
+     * 5. Fallback ke Business Unit Header
+     */
+    protected function resolveItemBusinessUnit($item, Order $order, ?Store $store, string $secondItemNumber, string $headerBusinessUnit): string
+    {
+        if (!empty($item->meta['business_unit'])) {
+            return trim((string) $item->meta['business_unit']);
+        }
+        if (!empty($item->meta['branch_plant'])) {
+            return trim((string) $item->meta['branch_plant']);
+        }
+
+        $storeId = $order->store_id ?: $store?->id;
+        if (!empty($storeId) && !empty($secondItemNumber)) {
+            $storeProductBu = \App\Models\Product\StoreProduct::query()
+                ->where('store_id', $storeId)
+                ->where('sku', $secondItemNumber)
+                ->whereNotNull('business_unit')
+                ->where('business_unit', '!=', '')
+                ->value('business_unit');
+
+            if (!empty($storeProductBu)) {
+                return trim((string) $storeProductBu);
+            }
+        }
+
+        if ($store && !empty($store->item_business_unit)) {
+            return trim((string) $store->item_business_unit);
+        }
+
+        $shortItemNo = $item->variant?->short_item_no ?? ($item->product?->short_item_no ?? null);
+        if (!empty($shortItemNo)) {
+            $branchBu = \App\Models\Temporary\TemporaryJdeBranch::query()
+                ->where('short_item_no', (int) $shortItemNo)
+                ->whereNotNull('business_unit')
+                ->where('business_unit', '!=', '')
+                ->value('business_unit');
+
+            if (!empty($branchBu)) {
+                return trim((string) $branchBu);
+            }
+        }
+
+        return $headerBusinessUnit;
     }
 
     /**
