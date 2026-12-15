@@ -137,7 +137,7 @@
                         @endif
                     </button>
                     <button type="button" @click="productTab = 'bundling'" :class="productTab === 'bundling' ? 'bg-white text-primary font-bold shadow-sm' : 'text-on-surface-variant hover:text-on-surface'" class="px-3 py-1 text-xs rounded-md transition-all flex items-center gap-1.5 cursor-pointer">
-                        <span class="material-symbols-outlined text-[15px]">all_in_one</span>
+                        <span class="material-symbols-outlined text-[15px]">redeem</span>
                         <span>Paket Bundling</span>
                         @if(count($selectedBundles) > 0)
                             <span class="px-1.5 py-0.2 bg-primary/10 text-primary text-[10px] rounded-full font-bold">{{ count($selectedBundles) }}</span>
@@ -155,7 +155,7 @@
                             {{ $ineligibleProducts->count() }} Produk Pilihan Sebelumnya Tidak Memenuhi Syarat Web
                         </div>
                         <p class="text-[11px] text-amber-800 leading-relaxed">
-                            Produk di bawah ini sebelumnya tersimpan di section ini, tetapi tidak tampil di website karena belum memiliki varian aktif dengan harga jual (sell price &gt; 0) atau dinonaktifkan:
+                            Produk di bawah ini sebelumnya tersimpan di section ini, tetapi tidak tampil di website karena belum memiliki varian aktif dengan harga jual (sell price &gt; 0), dinonaktifkan{{ !empty($isRecommendationSection) ? ', atau memiliki flag/tag New Arrival & Best Seller' : (!empty($isNewArrivalSection) ? ', atau tidak memiliki flag/tag New Arrival' : '') }}:
                         </p>
                         <div class="flex flex-wrap gap-1.5 pt-1">
                             @foreach($ineligibleProducts as $ineligible)
@@ -220,6 +220,9 @@
                                     @if($prod->brand)
                                         <span class="text-[9px] text-secondary font-medium truncate max-w-[90px]">{{ $prod->brand->name }}</span>
                                     @endif
+                                    @if($prod->is_new)
+                                        <span class="text-[9px] text-emerald-700 bg-emerald-50 border border-emerald-200 font-semibold px-1 rounded">New Arrival</span>
+                                    @endif
                                 </div>
                                 @if($minPrice > 0)
                                     <div class="text-[10px] font-bold text-primary mt-0.5">
@@ -280,7 +283,7 @@
                         </label>
                     @empty
                         <div class="col-span-1 sm:col-span-2 md:col-span-3 text-center py-8 text-on-surface-variant text-xs">
-                            <span class="material-symbols-outlined text-3xl mb-1 text-on-surface-variant/50">all_in_one</span>
+                            <span class="material-symbols-outlined text-3xl mb-1 text-on-surface-variant/50">redeem</span>
                             <p>Tidak ada paket bundling aktif ditemukan.</p>
                         </div>
                     @endforelse

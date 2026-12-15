@@ -94,8 +94,10 @@
                         @endphp
                         <img src="{{ $imgSrc }}" alt="Banner Image"
                             class="w-full h-32 object-cover bg-surface-gray">
-                        <div class="p-2 text-xs text-on-surface-variant truncate">
-                            {{ $img->link_url ?: 'No link' }}
+                        <div class="p-2">
+                            <input type="text" name="existing_links[{{ $img->id }}]" value="{{ old('existing_links.' . $img->id, $img->link_url) }}"
+                                placeholder="Link gambar ini (https://...)"
+                                class="w-full px-2 py-1.5 text-xs border border-outline-variant rounded-md focus:ring-2 focus:ring-primary/20 focus:outline-none">
                         </div>
                         <label class="absolute top-2 right-2 flex items-center gap-1 bg-danger/90 text-white text-[11px] font-semibold px-2 py-1 rounded-md cursor-pointer hover:bg-danger transition-colors">
                             <input type="checkbox" name="delete_images[]" value="{{ $img->id }}" class="sr-only">

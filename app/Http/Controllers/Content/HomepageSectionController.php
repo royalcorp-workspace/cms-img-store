@@ -101,14 +101,31 @@ class HomepageSectionController extends Controller
         return redirect()->route('content.homepage.index')->with('success', 'Homepage section created successfully.');
     }
 
+    protected function isRecommendationSection(HomepageSection $section): bool
+    {
+        $key = strtolower((string) $section->section_key);
+        return in_array($key, ['rekomendasi', 'recommended', 'recommendations'], true)
+            || str_contains($key, 'rekomendasi')
+            || str_contains($key, 'recommend');
+    }
+
+    protected function isNewArrivalSection(HomepageSection $section): bool
+    {
+        $key = strtolower((string) $section->section_key);
+        return in_array($key, ['new_arrival', 'new_arrivals'], true)
+            || str_contains($key, 'new_arrival');
+    }
+
     public function edit($id)
     {
         $section = HomepageSection::findOrFail($id);
         $selectedProductIds = (array) ($section->meta['selected_products'] ?? []);
         $brands = Brand::where('deleted', false)->orderBy('name')->get();
         $categories = Category::where('deleted', false)->orderBy('name')->get();
+        $isRecommendationSection = $this->isRecommendationSection($section);
+        $isNewArrivalSection = $this->isNewArrivalSection($section);
 
-        $products = Product::where('deleted', false)
+        $productsQuery = Product::where('deleted', false)
             ->where('status', true)
             ->where(function ($q) {
                 $q->where('show_on_web', true)->orWhereNull('show_on_web');
@@ -120,7 +137,27 @@ class HomepageSectionController extends Controller
                 $q->where('deleted', false)
                   ->where('status', true)
                   ->where('sell_price', '>', 0);
-            })
+            });
+
+        if ($isRecommendationSection) {
+            $productsQuery
+                ->where(function ($q) {
+                    $q->where('is_new', false)->orWhereNull('is_new');
+                })
+                ->where(function ($q) {
+                    $q->where('best_seller', false)->orWhereNull('best_seller');
+                })
+                ->whereDoesntHave('tags', function ($tq) {
+                    $tq->whereRaw("UPPER(TRIM(name)) IN ('NEW ARRIVAL', 'NEW ARRIVALS', 'BEST SELLER', 'BEST SELLERS', 'BESTSELLER')");
+                });
+        } elseif ($isNewArrivalSection) {
+            $productsQuery->where(function ($q) {
+                $q->where('is_new', true)
+                  ->orWhereHas('tags', fn($tq) => $tq->whereRaw("UPPER(TRIM(name)) IN ('NEW ARRIVAL', 'NEW ARRIVALS')"));
+            });
+        }
+
+        $products = $productsQuery
             ->with([
                 'images' => fn($q) => $q->orderBy('sort_order'),
                 'brand:id,name',
@@ -144,7 +181,7 @@ class HomepageSectionController extends Controller
             ->orderBy('name')
             ->get(['id', 'name', 'price', 'image_url', 'banner_image']);
 
-        return view('pages.content.homepage.edit', compact('section', 'brands', 'categories', 'products', 'bundles', 'ineligibleProducts'));
+        return view('pages.content.homepage.edit', compact('section', 'brands', 'categories', 'products', 'bundles', 'ineligibleProducts', 'isRecommendationSection', 'isNewArrivalSection'));
     }
 
     public function update(Request $request, $id)
@@ -158,10 +195,36 @@ class HomepageSectionController extends Controller
             'content_type' => 'required|in:product,category,brand,combination',
         ]);
 
+        $selectedProductIds = (array) $request->input('selected_products', []);
+        if (!empty($selectedProductIds)) {
+            if ($this->isRecommendationSection($section)) {
+                $selectedProductIds = Product::whereIn('id', $selectedProductIds)
+                    ->where(function ($q) {
+                        $q->where('is_new', false)->orWhereNull('is_new');
+                    })
+                    ->where(function ($q) {
+                        $q->where('best_seller', false)->orWhereNull('best_seller');
+                    })
+                    ->whereDoesntHave('tags', function ($tq) {
+                        $tq->whereRaw("UPPER(TRIM(name)) IN ('NEW ARRIVAL', 'NEW ARRIVALS', 'BEST SELLER', 'BEST SELLERS', 'BESTSELLER')");
+                    })
+                    ->pluck('id')
+                    ->toArray();
+            } elseif ($this->isNewArrivalSection($section)) {
+                $selectedProductIds = Product::whereIn('id', $selectedProductIds)
+                    ->where(function ($q) {
+                        $q->where('is_new', true)
+                          ->orWhereHas('tags', fn($tq) => $tq->whereRaw("UPPER(TRIM(name)) IN ('NEW ARRIVAL', 'NEW ARRIVALS')"));
+                    })
+                    ->pluck('id')
+                    ->toArray();
+            }
+        }
+
         $meta = is_array($section->meta) ? $section->meta : [];
         $meta['platform'] = $request->input('platform', 'all');
         $meta['content_type'] = $request->input('content_type', 'product');
-        $meta['selected_products'] = (array) $request->input('selected_products', []);
+        $meta['selected_products'] = array_values($selectedProductIds);
         $meta['selected_bundles'] = (array) $request->input('selected_bundles', []);
         $meta['selected_brands'] = (array) $request->input('selected_brands', []);
         $meta['selected_categories'] = (array) $request->input('selected_categories', []);

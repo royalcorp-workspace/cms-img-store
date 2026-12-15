@@ -134,7 +134,7 @@
                         @endif
                     </button>
                     <button type="button" @click="productTab = 'bundling'" :class="productTab === 'bundling' ? 'bg-white text-primary font-bold shadow-sm' : 'text-on-surface-variant hover:text-on-surface'" class="px-3 py-1 text-xs rounded-md transition-all flex items-center gap-1.5 cursor-pointer">
-                        <span class="material-symbols-outlined text-[15px]">all_in_one</span>
+                        <span class="material-symbols-outlined text-[15px]">redeem</span>
                         <span>Paket Bundling</span>
                         @php $oldBundles = old('selected_bundles', []); @endphp
                         @if(count($oldBundles) > 0)
@@ -249,7 +249,7 @@
                         </label>
                     @empty
                         <div class="col-span-1 sm:col-span-2 md:col-span-3 text-center py-8 text-on-surface-variant text-xs">
-                            <span class="material-symbols-outlined text-3xl mb-1 text-on-surface-variant/50">all_in_one</span>
+                            <span class="material-symbols-outlined text-3xl mb-1 text-on-surface-variant/50">redeem</span>
                             <p>Tidak ada paket bundling aktif ditemukan.</p>
                         </div>
                     @endforelse

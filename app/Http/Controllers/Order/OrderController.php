@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Log;
 
 class OrderController extends Controller
 {
-    public function index(Request $request)
+    protected function buildFilteredOrdersContext(Request $request): array
     {
         $query = Order::query()->with(['customer', 'courier', 'delivery.courier', 'handover.courier', 'paymentMethod']);
 
@@ -162,6 +162,27 @@ class OrderController extends Controller
         if (!empty($endDate)) {
             $query->whereDate('created_at', '<=', $endDate);
         }
+
+        return compact('query', 'allowedPlatforms', 'canFilterPlatform', 'startDate', 'endDate', 'applyStoreScope', 'platform', 'jdeStatus');
+    }
+
+    public function export(Request $request, \App\Services\OrderExportService $exportService)
+    {
+        $ctx = $this->buildFilteredOrdersContext($request);
+        return $exportService->download($ctx['query']);
+    }
+
+    public function index(Request $request)
+    {
+        $ctx = $this->buildFilteredOrdersContext($request);
+        $query = $ctx['query'];
+        $allowedPlatforms = $ctx['allowedPlatforms'];
+        $canFilterPlatform = $ctx['canFilterPlatform'];
+        $startDate = $ctx['startDate'];
+        $endDate = $ctx['endDate'];
+        $applyStoreScope = $ctx['applyStoreScope'];
+        $platform = $ctx['platform'];
+        $jdeStatus = $ctx['jdeStatus'];
 
         $orders = $query->orderByDesc('created_at')->paginate(10)->appends($request->query());
 
