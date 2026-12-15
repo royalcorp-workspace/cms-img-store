@@ -134,6 +134,7 @@ class BannerController extends Controller
             'images_web_url_text.*' => 'nullable|string|max:1000',
             'images_mobile.*'       => 'nullable',
             'image_links.*'         => 'nullable|string|max:500',
+            'existing_links.*'      => 'nullable|string|max:500',
         ]);
 
         $banner->update([
@@ -199,6 +200,14 @@ class BannerController extends Controller
                 'link_url'         => $imageLinks[$index] ?? null,
                 'sort_order'       => $existingCount + $index,
             ]);
+        }
+
+        // Update link per gambar yang sudah ada
+        foreach ((array) $request->input('existing_links', []) as $imgId => $linkValue) {
+            $img = BannerImage::find($imgId);
+            if ($img && $img->banner_id === $banner->id) {
+                $img->update(['link_url' => trim((string) $linkValue) !== '' ? trim((string) $linkValue) : null]);
+            }
         }
 
         // Handle deletions of existing images
