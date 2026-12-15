@@ -49,6 +49,18 @@
             </div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
                 <div class="space-y-1.5">
+                    <label class="block text-label-sm font-medium text-on-surface-variant">BP Header JDE</label>
+                    <input type="text" name="header_business_unit" class="w-full px-3 py-2 border border-outline-variant rounded-lg focus:ring-2 focus:ring-primary/20 focus:outline-none" placeholder="e.g., 11001006 (kosongkan = pakai Code)" value="{{ old('header_business_unit', $store->header_business_unit) }}">
+                    @error('header_business_unit')<p class="text-danger text-sm">{{ $message }}</p>@enderror
+                </div>
+                <div class="space-y-1.5">
+                    <label class="block text-label-sm font-medium text-on-surface-variant">BP Item JDE</label>
+                    <input type="text" name="item_business_unit" class="w-full px-3 py-2 border border-outline-variant rounded-lg focus:ring-2 focus:ring-primary/20 focus:outline-none" placeholder="e.g., 11002001 (kosongkan = samakan BP Header)" value="{{ old('item_business_unit', $store->item_business_unit) }}">
+                    @error('item_business_unit')<p class="text-danger text-sm">{{ $message }}</p>@enderror
+                </div>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+                <div class="space-y-1.5">
                     <label class="block text-label-sm font-medium text-on-surface-variant">Name <span class="text-danger">*</span></label>
                     <input type="text" name="name" class="w-full px-3 py-2 border border-outline-variant rounded-lg focus:ring-2 focus:ring-primary/20 focus:outline-none" placeholder="e.g., Toko A" required value="{{ old('name', $store->name) }}">
                     @error('name')<p class="text-danger text-sm">{{ $message }}</p>@enderror
