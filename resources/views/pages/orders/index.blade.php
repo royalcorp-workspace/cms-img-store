@@ -12,6 +12,12 @@
                 <span class="text-on-surface">Orders</span>
             </nav>
         </div>
+        <div class="flex items-center gap-2">
+            <button type="button" onclick="exportOrders()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm transition-all cursor-pointer" title="Export Orders ke Excel (.xlsx) sesuai filter aktif">
+                <span class="material-symbols-outlined text-[18px]">download</span>
+                <span>Export Excel</span>
+            </button>
+        </div>
     </div>
 
     @include('layouts.partials.sales-submenu')
@@ -274,6 +280,28 @@
 
     function resetAllFilters() {
         window.location.href = window.location.pathname;
+    }
+
+    function exportOrders() {
+        const search = document.getElementById('searchInput').value.trim();
+        const platformElem = document.getElementById('platformFilter');
+        const platform = platformElem ? platformElem.value : '';
+        const status = document.getElementById('statusFilter').value;
+        const jdeStatusElem = document.getElementById('jdeStatusFilter');
+        const jdeStatus = jdeStatusElem ? jdeStatusElem.value : '';
+        const startDate = document.getElementById('startDate').value;
+        const endDate = document.getElementById('endDate').value;
+
+        const params = new URLSearchParams();
+        if (search) params.set('search', search);
+        if (platform) params.set('platform', platform);
+        if (status !== '') params.set('status', status);
+        if (jdeStatus !== '') params.set('jde_status', jdeStatus);
+        if (startDate) params.set('start_date', startDate);
+        if (endDate) params.set('end_date', endDate);
+
+        const query = params.toString();
+        window.location.href = "{{ route('orders.export') }}" + (query ? '?' + query : '');
     }
 
     function showJdeErrorModal(orderNumber, errorMessage) {

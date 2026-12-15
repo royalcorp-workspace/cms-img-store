@@ -6,6 +6,7 @@ use App\Http\Controllers\Order\ReconciliationController;
 use App\Http\Controllers\Order\SettlementController;
 
 Route::get('/orders', [OrderController::class, 'index'])->name('orders.index');
+Route::get('/orders/export', [OrderController::class, 'export'])->name('orders.export');
 Route::get('/orders/{id}', [OrderController::class, 'show'])->name('orders.show');
 Route::post('/orders/{id}/verify-payment', [OrderController::class, 'verifyPayment'])->name('orders.verify-payment');
 Route::post('/orders/{id}/update-resi', [OrderController::class, 'updateResi'])->name('orders.update-resi');
