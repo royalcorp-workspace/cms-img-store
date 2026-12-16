@@ -308,25 +308,26 @@ class OrderItem extends Model
     }
 
     /**
-     * Dapatkan total DPP untuk seluruh kuantiti item ini (setelah diskon promo & voucher).
+     * Dapatkan total DPP untuk seluruh kuantiti item ini (setelah diskon promo, sebelum voucher — sesuai Faktur RX JDE).
      * Formula Excel: DPP = Sub Total / (1 + (ppn_rate / 100))
      */
-    public function getDppTotal(?float $ppnRate = null): float
+    public function getDppTotal(?float $ppnRate = null, bool $excludeVoucher = true): float
     {
         $rate = $ppnRate ?? $this->ppn_rate;
+        $base = $excludeVoucher ? $this->getSubtotalBeforeVoucher() : $this->getNetTotal();
         if ($rate <= 0) {
-            return $this->getNetTotal();
+            return $base;
         }
-        return round($this->getNetTotal() / (1 + ($rate / 100)), 2);
+        return round($base / (1 + ($rate / 100)), 2);
     }
 
     /**
-     * Dapatkan total PPN untuk seluruh kuantiti item ini (setelah diskon promo & voucher).
-     * Formula Excel: PPN = DPP * (ppn_rate / 100) atau Sub Total - DPP
+     * Dapatkan total PPN untuk seluruh kuantiti item ini (setelah diskon promo, sebelum voucher — sesuai Faktur RX JDE).
+     * Formula Excel: PPN = Sub Total - DPP
      */
-    public function getPpnTotal(?float $ppnRate = null): float
+    public function getPpnTotal(?float $ppnRate = null, bool $excludeVoucher = true): float
     {
-        $netTotal = $this->getNetTotal();
-        return round($netTotal - $this->getDppTotal($ppnRate), 2);
+        $base = $excludeVoucher ? $this->getSubtotalBeforeVoucher() : $this->getNetTotal();
+        return round($base - $this->getDppTotal($ppnRate, $excludeVoucher), 2);
     }
 }

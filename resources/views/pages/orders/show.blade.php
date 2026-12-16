@@ -916,12 +916,13 @@
                             $orderPpnRate = $order->ppn_rate !== null ? (float) $order->ppn_rate : 0.0;
                             $isOrderPpnActive = ($order->is_ppn_active ?? true) && $orderPpnRate > 0;
                             $orderRateLabel = (int)$orderPpnRate == $orderPpnRate ? (int)$orderPpnRate : number_format($orderPpnRate, 1);
-                            $netSubtotal = max(0, $originalCartTotal - $staticPromoDiscount - $priceProductSettingDiscount - $productVoucherDiscount);
+                            $subtotalBeforeVoucher = max(0, $originalCartTotal - $staticPromoDiscount - $priceProductSettingDiscount);
+                            $netSubtotal = max(0, $subtotalBeforeVoucher - $productVoucherDiscount);
                             if ($isOrderPpnActive) {
-                                $orderDppAmount = round($netSubtotal / (1 + ($orderPpnRate / 100)), 2);
-                                $orderPpnAmount = round($netSubtotal - $orderDppAmount, 2);
+                                $orderDppAmount = round($subtotalBeforeVoucher / (1 + ($orderPpnRate / 100)), 2);
+                                $orderPpnAmount = round($subtotalBeforeVoucher - $orderDppAmount, 2);
                             } else {
-                                $orderDppAmount = $netSubtotal;
+                                $orderDppAmount = $subtotalBeforeVoucher;
                                 $orderPpnAmount = 0.0;
                             }
                         @endphp
