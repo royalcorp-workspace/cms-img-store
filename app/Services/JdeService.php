@@ -284,12 +284,32 @@ class JdeService
     {
         $order->refresh();
 
-        // 1. Guard idempotency: jangan kirim ulang jika sudah sukses atau sudah memiliki SO JDE
-        if ((int) $order->jde_push_status === Order::JDE_STATUS_SUCCESS || !empty($order->jde_so_number)) {
+        // 1. Guard idempotency: jangan kirim ulang jika sudah sukses
+        if ((int) $order->jde_push_status === Order::JDE_STATUS_SUCCESS) {
             return [
                 'success' => true,
                 'already_sent' => true,
                 'message' => 'Pesanan #' . $order->order_number . ' sudah berhasil di-push ke JDE sebelumnya' . (!empty($order->jde_so_number) ? " (SO: {$order->jde_so_number})." : '.'),
+                'jde_push_status' => (int) $order->jde_push_status,
+            ];
+        }
+
+        // Jika SO sudah sempat terbentuk di JDE tetapi step lanjutan gagal, jangan kirim ulang agar tidak double SO,
+        // namun tetap kembalikan success=false agar status di list & popup konsisten.
+        if ((int) $order->jde_push_status === Order::JDE_STATUS_FAILED && !empty($order->jde_so_number)) {
+            return [
+                'success' => false,
+                'already_sent' => true,
+                'message' => "SO #{$order->jde_so_number} sudah terbentuk di JDE, namun step lanjutan sempat gagal. Cek di JDE lalu gunakan tombol 'Sesuaikan' jika sudah sesuai agar tidak terjadi double SO.",
+                'jde_push_status' => (int) $order->jde_push_status,
+            ];
+        }
+
+        if (!empty($order->jde_so_number)) {
+            return [
+                'success' => true,
+                'already_sent' => true,
+                'message' => "Pesanan #{$order->order_number} sudah memiliki nomor SO JDE ({$order->jde_so_number}).",
                 'jde_push_status' => (int) $order->jde_push_status,
             ];
         }
