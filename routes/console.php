@@ -15,3 +15,9 @@ Schedule::command('jde:process-pending')
     ->everyThirtyMinutes()
     ->withoutOverlapping()
     ->runInBackground();
+
+// Cron Scheduler untuk memproses antrean Push Invoice (RX) & Credit Memo (RM) ke JDE secara berkala.
+Schedule::command('jde:process-pending-rm')
+    ->everyThirtyMinutes()
+    ->withoutOverlapping()
+    ->runInBackground();

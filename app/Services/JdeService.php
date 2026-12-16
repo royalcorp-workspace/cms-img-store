@@ -282,19 +282,46 @@ class JdeService
      */
     public function pushOrder(Order $order, string $actor = 'queue_worker'): array
     {
-        // 1. Guard idempotency: jangan kirim ulang jika sudah sukses
-        if ((int) $order->jde_push_status === Order::JDE_STATUS_SUCCESS) {
+        $order->refresh();
+
+        // 1. Guard idempotency: jangan kirim ulang jika sudah sukses atau sudah memiliki SO JDE
+        if ((int) $order->jde_push_status === Order::JDE_STATUS_SUCCESS || !empty($order->jde_so_number)) {
             return [
                 'success' => true,
                 'already_sent' => true,
-                'message' => 'Pesanan #' . $order->order_number . ' sudah berhasil di-push ke JDE sebelumnya.',
-                'jde_push_status' => Order::JDE_STATUS_SUCCESS,
+                'message' => 'Pesanan #' . $order->order_number . ' sudah berhasil di-push ke JDE sebelumnya' . (!empty($order->jde_so_number) ? " (SO: {$order->jde_so_number})." : '.'),
+                'jde_push_status' => (int) $order->jde_push_status,
             ];
         }
 
-        // 2. Tandai sedang diproses (Processing)
+        // 2. Atomic DB claim: hanya 1 proses (worker/cron/webhook/manual) yang boleh memproses order ini
+        $claimed = Order::query()
+            ->where('id', $order->id)
+            ->whereNotIn('jde_push_status', [Order::JDE_STATUS_PROCESSING, Order::JDE_STATUS_SUCCESS])
+            ->where(function ($q) {
+                $q->whereNull('jde_so_number')->orWhere('jde_so_number', '');
+            })
+            ->update(['jde_push_status' => Order::JDE_STATUS_PROCESSING]);
+
+        if ($claimed === 0) {
+            $order->refresh();
+            $this->logJde('info', 'Push Order Skipped (Concurrent / Already Claimed)', [
+                'order_number' => $order->order_number,
+                'order_id' => $order->id,
+                'actor' => $actor,
+                'jde_push_status' => (int) $order->jde_push_status,
+                'jde_so_number' => $order->jde_so_number,
+            ]);
+
+            return [
+                'success' => (int) $order->jde_push_status === Order::JDE_STATUS_SUCCESS,
+                'already_sent' => true,
+                'message' => 'Pesanan #' . $order->order_number . ' sedang diproses atau sudah dikirim ke JDE.',
+                'jde_push_status' => (int) $order->jde_push_status,
+            ];
+        }
+
         $order->jde_push_status = Order::JDE_STATUS_PROCESSING;
-        $order->saveQuietly();
 
         $meta = $order->meta ?? [];
         $retryCount = (int) ($meta['jde_push_retry_count'] ?? 0);
@@ -422,15 +449,17 @@ class JdeService
             $meta['jde_pushed_by'] = $actor;
             $meta['jde_last_attempt_at'] = now()->toDateTimeString();
 
+            // Simpan nomor SO jika F4201_DOCO sudah terbentuk, bahkan jika step lanjutan gagal (mencegah double SO saat retry)
+            if (empty($order->jde_so_number) && is_array($responseData)) {
+                $soDocNumber = $this->extractSoNumberFromResponse($responseData);
+                if ($soDocNumber) {
+                    $order->jde_so_number = $soDocNumber;
+                }
+            }
+
             if ($isOk) {
                 $order->jde_push_status = Order::JDE_STATUS_SUCCESS;
                 $order->jde_push_date = now()->format('Y-m-d');
-                if (empty($order->jde_so_number)) {
-                    $soDocNumber = $this->extractSoNumberFromResponse($responseData);
-                    if ($soDocNumber) {
-                        $order->jde_so_number = $soDocNumber;
-                    }
-                }
                 unset($meta['jde_push_error']);
 
                 $this->logJde('info', 'Push Order Success', [
@@ -780,6 +809,8 @@ class JdeService
      */
     public function pushRm(Order $order, string $actor = 'manual_action'): array
     {
+        $order->refresh();
+
         // 1. Guard: Order wajib sudah sukses Push JDE awal (memiliki SO ZO)
         if ((int) $order->jde_push_status !== Order::JDE_STATUS_SUCCESS) {
             return [
@@ -801,8 +832,28 @@ class JdeService
             ];
         }
 
+        // 3. Atomic DB claim: hanya 1 proses yang boleh memproses Push RM order ini
+        $claimed = Order::query()
+            ->where('id', $order->id)
+            ->where('jde_push_status', Order::JDE_STATUS_SUCCESS)
+            ->whereNotIn('jde_rm_status', [JdeCreditMemo::STATUS_PROCESSING, JdeCreditMemo::STATUS_SUCCESS])
+            ->update(['jde_rm_status' => JdeCreditMemo::STATUS_PROCESSING]);
+
+        if ($claimed === 0) {
+            $order->refresh();
+            return [
+                'success' => (int) $order->jde_rm_status === JdeCreditMemo::STATUS_SUCCESS,
+                'already_sent' => true,
+                'message' => 'Push RM JDE untuk #' . $order->order_number . ' sedang diproses atau sudah selesai.',
+                'jde_invoice_number' => $order->jde_invoice_number,
+                'jde_rm_number' => $order->jde_rm_number,
+                'jde_rm_status' => (int) $order->jde_rm_status,
+            ];
+        }
+
         $payload = $this->buildRmPayload($order);
         if (empty($payload['so_doc_number'])) {
+            Order::where('id', $order->id)->update(['jde_rm_status' => JdeCreditMemo::STATUS_FAILED]);
             return [
                 'success' => false,
                 'message' => 'Nomor Sales Order JDE (ZO) tidak ditemukan pada pesanan #' . $order->order_number . '. Pastikan Push JDE awal mengembalikan F4201_DOCO.',
@@ -810,7 +861,6 @@ class JdeService
         }
 
         $order->jde_rm_status = JdeCreditMemo::STATUS_PROCESSING;
-        $order->saveQuietly();
 
         $logPayload = $payload;
         if (!empty($logPayload['password'])) {
@@ -965,11 +1015,7 @@ class JdeService
             }
 
             $errMsg = $this->extractErrorMessage($responseData, isset($response) ? $response->body() : null, isset($response) ? $response->status() : 500);
-            $order->jde_rm_status = JdeCreditMemo::STATUS_FAILED;
-            $meta = $order->meta ?? [];
-            $meta['jde_rm_error'] = $errMsg;
-            $order->meta = $meta;
-            $order->save();
+            $this->recordRmFailure($order, $errMsg);
 
             return [
                 'success' => false,
@@ -977,11 +1023,7 @@ class JdeService
                 'error' => $errMsg,
             ];
         } catch (\Throwable $e) {
-            $order->jde_rm_status = JdeCreditMemo::STATUS_FAILED;
-            $meta = $order->meta ?? [];
-            $meta['jde_rm_error'] = $e->getMessage();
-            $order->meta = $meta;
-            $order->save();
+            $this->recordRmFailure($order, $e->getMessage());
 
             $this->logJde('error', 'Push RM/RX Exception', [
                 'order_number' => $order->order_number,
@@ -994,5 +1036,16 @@ class JdeService
                 'error' => $e->getMessage(),
             ];
         }
+    }
+
+    protected function recordRmFailure(Order $order, string $errMsg): void
+    {
+        $order->jde_rm_status = JdeCreditMemo::STATUS_FAILED;
+        $meta = $order->meta ?? [];
+        $meta['jde_rm_error'] = $errMsg;
+        $meta['jde_rm_retry_count'] = (int) ($meta['jde_rm_retry_count'] ?? 0) + 1;
+        $meta['jde_rm_last_attempt_at'] = now()->toDateTimeString();
+        $order->meta = $meta;
+        $order->save();
     }
 }

@@ -7,13 +7,14 @@ namespace App\Jobs;
 use App\Models\Order\Order;
 use App\Services\JdeService;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Log;
 
-class PushOrderToJdeJob implements ShouldQueue
+class PushOrderToJdeJob implements ShouldQueue, ShouldBeUnique
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
@@ -31,6 +32,16 @@ class PushOrderToJdeJob implements ShouldQueue
      * Timeout eksekusi per job (detik).
      */
     public int $timeout = 90;
+
+    /**
+     * Cegah job duplikat untuk order_id yang sama di antrean selama 5 menit.
+     */
+    public int $uniqueFor = 300;
+
+    public function uniqueId(): string
+    {
+        return $this->orderId;
+    }
 
     /**
      * ID Order yang akan dikirim ke JDE.
@@ -60,9 +71,12 @@ class PushOrderToJdeJob implements ShouldQueue
             return;
         }
 
-        // Idempotency guard: jika sudah sukses, jangan kirim ulang
-        if ((int) $order->jde_push_status === Order::JDE_STATUS_SUCCESS) {
-            Log::channel('jde')->info("PushOrderToJdeJob skipped: Order {$order->order_number} already pushed successfully.");
+        // Idempotency guard: jika sudah sukses, sedang diproses, atau sudah punya SO JDE, jangan kirim ulang
+        if (
+            in_array((int) $order->jde_push_status, [Order::JDE_STATUS_PROCESSING, Order::JDE_STATUS_SUCCESS], true)
+            || !empty($order->jde_so_number)
+        ) {
+            Log::channel('jde')->info("PushOrderToJdeJob skipped: Order {$order->order_number} already processed/pushed.");
             return;
         }
 
