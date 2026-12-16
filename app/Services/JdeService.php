@@ -421,22 +421,33 @@ class JdeService
 
                 $partialError = null;
                 if ($isOk && is_array($responseData)) {
-                    if (isset($responseData['hasErrors']) && $responseData['hasErrors'] === true) {
+                    $topJdeStatus = strtoupper((string) ($responseData['jde__status'] ?? $responseData['status'] ?? ''));
+                    if (
+                        (isset($responseData['hasErrors']) && $responseData['hasErrors'] === true)
+                        || in_array($topJdeStatus, ['ERROR', 'FAILED'], true)
+                        || !empty($responseData['exception'])
+                    ) {
                         $isOk = false;
+                        $partialError = !empty($responseData['jde__simpleMessage'])
+                            ? (string) $responseData['jde__simpleMessage']
+                            : null;
                     }
 
                     // Validasi: seluruh step / item wajib sukses dan affectedRows > 0 agar tidak masuk sebagian
-                    foreach ($responseData as $stepKey => $stepVal) {
-                        if (is_array($stepVal)) {
-                            if (isset($stepVal['status']) && (str_starts_with((string) $stepVal['status'], 'FAILED') || str_starts_with((string) $stepVal['status'], 'SKIPPED'))) {
-                                $isOk = false;
-                                $partialError = "JDE_CONNECTOR_ERROR [{$stepKey}]: " . $stepVal['status'];
-                                break;
-                            }
-                            if (isset($stepVal['affectedRows']) && (int) $stepVal['affectedRows'] === 0) {
-                                $isOk = false;
-                                $partialError = "JDE_PARTIAL_ERROR [{$stepKey}]: Item record not found in F4211 (affectedRows: 0)";
-                                break;
+                    if ($isOk) {
+                        foreach ($responseData as $stepKey => $stepVal) {
+                            if (is_array($stepVal)) {
+                                $stepStatus = strtoupper((string) ($stepVal['status'] ?? $stepVal['jde__status'] ?? ''));
+                                if (str_starts_with($stepStatus, 'FAILED') || str_starts_with($stepStatus, 'SKIPPED') || $stepStatus === 'ERROR') {
+                                    $isOk = false;
+                                    $partialError = "JDE_CONNECTOR_ERROR [{$stepKey}]: " . ($stepVal['status'] ?? $stepVal['jde__status']);
+                                    break;
+                                }
+                                if (isset($stepVal['affectedRows']) && (int) $stepVal['affectedRows'] === 0) {
+                                    $isOk = false;
+                                    $partialError = "JDE_PARTIAL_ERROR [{$stepKey}]: Item record not found in F4211 (affectedRows: 0)";
+                                    break;
+                                }
                             }
                         }
                     }
@@ -930,7 +941,17 @@ class JdeService
                     ->post($endpoint);
 
                 $responseData = $response->json();
-                $isOk = $response->successful() && (!is_array($responseData) || empty($responseData['hasErrors']));
+                $isOk = $response->successful();
+                if ($isOk && is_array($responseData)) {
+                    $topRmStatus = strtoupper((string) ($responseData['jde__status'] ?? $responseData['status'] ?? ''));
+                    if (
+                        !empty($responseData['hasErrors'])
+                        || in_array($topRmStatus, ['ERROR', 'FAILED'], true)
+                        || !empty($responseData['exception'])
+                    ) {
+                        $isOk = false;
+                    }
+                }
             }
 
             if ($isOk) {
