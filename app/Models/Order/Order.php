@@ -197,13 +197,7 @@ class Order extends Model
                 \Illuminate\Support\Facades\Log::warning('Failed logging order creation: ' . $e->getMessage());
             }
 
-            try {
-                if ($model->isEligibleForJdePush()) {
-                    \App\Jobs\PushOrderToJdeJob::dispatch($model->id, 'order_created_auto')->afterCommit();
-                }
-            } catch (\Throwable $e) {
-                \Illuminate\Support\Facades\Log::warning('Failed dispatching JDE push job on created: ' . $e->getMessage());
-            }
+            // Auto-dispatch PushOrderToJdeJob dinonaktifkan: pengiriman otomatis JDE menggunakan cron scheduler (jde:process-pending) atau klik manual.
         });
 
         static::updating(function ($model) {
@@ -316,13 +310,7 @@ class Order extends Model
                     }
                 }
 
-                // Otomatis buat Job Queue saat order memenuhi syarat push ke JDE (status 3 / Processing setelah bayar)
-                $statusBecameProcessing = $model->wasChanged('status') && (int) $model->status >= self::STATUS_PROCESSING && (int) $model->getOriginal('status') < self::STATUS_PROCESSING;
-                $paymentBecamePaid = $model->wasChanged('payment_status') && ((int) $model->payment_status === self::PAYMENT_PAID || (int) $model->payment_status === 2);
-
-                if (($statusBecameProcessing || $paymentBecamePaid) && $model->isEligibleForJdePush()) {
-                    \App\Jobs\PushOrderToJdeJob::dispatch($model->id, 'status_3_processing_trigger')->afterCommit();
-                }
+                // Auto-dispatch PushOrderToJdeJob dinonaktifkan: pengiriman otomatis JDE menggunakan cron scheduler (jde:process-pending) atau klik manual.
             } catch (\Throwable $e) {
                 \Illuminate\Support\Facades\Log::warning('Failed logging order update / dispatching JDE job: ' . $e->getMessage());
             }

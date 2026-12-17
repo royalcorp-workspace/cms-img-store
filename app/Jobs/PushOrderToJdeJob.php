@@ -31,7 +31,7 @@ class PushOrderToJdeJob implements ShouldQueue, ShouldBeUnique
     /**
      * Timeout eksekusi per job (detik).
      */
-    public int $timeout = 90;
+    public int $timeout = 150;
 
     /**
      * Cegah job duplikat untuk order_id yang sama di antrean selama 5 menit.
