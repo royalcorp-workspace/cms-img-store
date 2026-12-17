@@ -309,11 +309,22 @@ class JdeService
             ];
         }
 
-        // 2. Atomic DB claim: hanya 1 proses (worker/cron/webhook/manual) yang boleh memproses order ini
+        // 2. Atomic DB claim: hanya 1 proses (worker/cron/webhook/manual) yang boleh memproses order ini.
+        // Jika status PROCESSING sudah macet > 2 menit (misal timeout/worker mati), izinkan reclaim otomatis.
+        $staleThreshold = now()->subMinutes(2);
         $claimed = Order::query()
             ->where('id', $order->id)
-            ->whereNotIn('jde_push_status', [Order::JDE_STATUS_PROCESSING, Order::JDE_STATUS_SUCCESS])
-            ->update(['jde_push_status' => Order::JDE_STATUS_PROCESSING]);
+            ->where(function ($q) use ($staleThreshold) {
+                $q->whereNotIn('jde_push_status', [Order::JDE_STATUS_PROCESSING, Order::JDE_STATUS_SUCCESS])
+                  ->orWhere(function ($sq) use ($staleThreshold) {
+                      $sq->where('jde_push_status', Order::JDE_STATUS_PROCESSING)
+                         ->where('updated_at', '<=', $staleThreshold);
+                  });
+            })
+            ->update([
+                'jde_push_status' => Order::JDE_STATUS_PROCESSING,
+                'updated_at' => now(),
+            ]);
 
         if ($claimed === 0) {
             $order->refresh();
