@@ -100,7 +100,7 @@ class JdeService
             }
         }
 
-        // 4. Dari relasi Store (atau fallback Store berdasarkan store_id / address_number)
+        // 4. Dari relasi Store (atau fallback Store berdasarkan store_id / address_number / code / konfigurasi BP)
         $store = $order->store ?? $channel?->store;
         if (!$store && !empty($order->store_id)) {
             $store = Store::with('group')->find($order->store_id);
@@ -114,12 +114,27 @@ class JdeService
                 ->where('deleted', false)
                 ->where('status', true)
                 ->when($lookupAn8 > 0, fn($q) => $q->where('address_number', $lookupAn8))
+                ->orderByRaw('CASE WHEN item_business_unit IS NOT NULL OR header_business_unit IS NOT NULL THEN 0 ELSE 1 END')
+                ->first();
+        }
+        if (!$store) {
+            $store = Store::with('group')
+                ->where('deleted', false)
+                ->where('status', true)
+                ->where(function ($q) {
+                    $q->whereNotNull('item_business_unit')
+                      ->orWhereNotNull('header_business_unit');
+                })
                 ->first();
         }
 
         if ($store) {
             $storeHeaderBu = !empty($store->header_business_unit) ? trim((string) $store->header_business_unit) : null;
-            $businessUnit = $businessUnit ?: ($storeHeaderBu ?: ($store->code ?? $store->group?->code));
+            if ($storeHeaderBu) {
+                $businessUnit = $storeHeaderBu;
+            } else {
+                $businessUnit = $businessUnit ?: ($store->code ?? $store->group?->code);
+            }
             if (!$addressNumber && !empty($store->address_number)) {
                 $addressNumber = (int) $store->address_number;
             }
@@ -228,8 +243,8 @@ class JdeService
     /**
      * Resolve Business Unit (Branch/Plant) untuk level Item/Detail secara dinamis dari Store:
      * 1. Meta pada OrderItem (`business_unit` / `branch_plant`)
-     * 2. StoreProduct berdasarkan store_id & SKU
-     * 3. Kolom `item_business_unit` pada Master Store (`store.store`)
+     * 2. Kolom `item_business_unit` pada Master Store (`store.store`)
+     * 3. StoreProduct berdasarkan store_id & SKU
      * 4. TemporaryJdeBranch berdasarkan short_item_no (jika tersedia)
      * 5. Fallback ke Business Unit Header
      */
@@ -240,6 +255,10 @@ class JdeService
         }
         if (!empty($item->meta['branch_plant'])) {
             return trim((string) $item->meta['branch_plant']);
+        }
+
+        if ($store && !empty($store->item_business_unit)) {
+            return trim((string) $store->item_business_unit);
         }
 
         $storeId = $order->store_id ?: $store?->id;
@@ -254,10 +273,6 @@ class JdeService
             if (!empty($storeProductBu)) {
                 return trim((string) $storeProductBu);
             }
-        }
-
-        if ($store && !empty($store->item_business_unit)) {
-            return trim((string) $store->item_business_unit);
         }
 
         $shortItemNo = $item->variant?->short_item_no ?? ($item->product?->short_item_no ?? null);
