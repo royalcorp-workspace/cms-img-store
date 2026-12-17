@@ -71,11 +71,8 @@ class PushOrderToJdeJob implements ShouldQueue, ShouldBeUnique
             return;
         }
 
-        // Idempotency guard: jika sudah sukses, sedang diproses, atau sudah punya SO JDE, jangan kirim ulang
-        if (
-            in_array((int) $order->jde_push_status, [Order::JDE_STATUS_PROCESSING, Order::JDE_STATUS_SUCCESS], true)
-            || !empty($order->jde_so_number)
-        ) {
+        // Idempotency guard: jika sudah sukses atau sedang diproses, jangan kirim ulang
+        if (in_array((int) $order->jde_push_status, [Order::JDE_STATUS_PROCESSING, Order::JDE_STATUS_SUCCESS], true)) {
             Log::channel('jde')->info("PushOrderToJdeJob skipped: Order {$order->order_number} already processed/pushed.");
             return;
         }
