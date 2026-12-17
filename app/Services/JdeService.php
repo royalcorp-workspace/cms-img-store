@@ -309,33 +309,10 @@ class JdeService
             ];
         }
 
-        // Jika SO sudah sempat terbentuk di JDE tetapi step lanjutan gagal, jangan kirim ulang agar tidak double SO,
-        // namun tetap kembalikan success=false agar status di list & popup konsisten.
-        if ((int) $order->jde_push_status === Order::JDE_STATUS_FAILED && !empty($order->jde_so_number)) {
-            return [
-                'success' => false,
-                'already_sent' => true,
-                'message' => "SO #{$order->jde_so_number} sudah terbentuk di JDE, namun step lanjutan sempat gagal. Cek di JDE lalu gunakan tombol 'Sesuaikan' jika sudah sesuai agar tidak terjadi double SO.",
-                'jde_push_status' => (int) $order->jde_push_status,
-            ];
-        }
-
-        if (!empty($order->jde_so_number)) {
-            return [
-                'success' => true,
-                'already_sent' => true,
-                'message' => "Pesanan #{$order->order_number} sudah memiliki nomor SO JDE ({$order->jde_so_number}).",
-                'jde_push_status' => (int) $order->jde_push_status,
-            ];
-        }
-
         // 2. Atomic DB claim: hanya 1 proses (worker/cron/webhook/manual) yang boleh memproses order ini
         $claimed = Order::query()
             ->where('id', $order->id)
             ->whereNotIn('jde_push_status', [Order::JDE_STATUS_PROCESSING, Order::JDE_STATUS_SUCCESS])
-            ->where(function ($q) {
-                $q->whereNull('jde_so_number')->orWhere('jde_so_number', '');
-            })
             ->update(['jde_push_status' => Order::JDE_STATUS_PROCESSING]);
 
         if ($claimed === 0) {
@@ -468,8 +445,11 @@ class JdeService
                             : null;
                     }
 
-                    // Validasi: seluruh step / item wajib sukses dan affectedRows > 0 agar tidak masuk sebagian
+                    // Validasi: seluruh step wajib tidak ERROR/FAILED/SKIPPED, dan jika ada step affectedRows, minimal 1 harus > 0
                     if ($isOk) {
+                        $zeroAffectedSteps = [];
+                        $hasPositiveAffected = false;
+
                         foreach ($responseData as $stepKey => $stepVal) {
                             if (is_array($stepVal)) {
                                 $stepStatus = strtoupper((string) ($stepVal['status'] ?? $stepVal['jde__status'] ?? ''));
@@ -478,12 +458,19 @@ class JdeService
                                     $partialError = "JDE_CONNECTOR_ERROR [{$stepKey}]: " . ($stepVal['status'] ?? $stepVal['jde__status']);
                                     break;
                                 }
-                                if (isset($stepVal['affectedRows']) && (int) $stepVal['affectedRows'] === 0) {
-                                    $isOk = false;
-                                    $partialError = "JDE_PARTIAL_ERROR [{$stepKey}]: Item record not found in F4211 (affectedRows: 0)";
-                                    break;
+                                if (array_key_exists('affectedRows', $stepVal)) {
+                                    if ((int) $stepVal['affectedRows'] > 0) {
+                                        $hasPositiveAffected = true;
+                                    } else {
+                                        $zeroAffectedSteps[] = $stepKey;
+                                    }
                                 }
                             }
+                        }
+
+                        if ($isOk && !empty($zeroAffectedSteps) && !$hasPositiveAffected) {
+                            $isOk = false;
+                            $partialError = 'JDE_PARTIAL_ERROR [' . implode(', ', $zeroAffectedSteps) . ']: Item record not found in F4211 (affectedRows: 0)';
                         }
                     }
                 }
@@ -495,15 +482,13 @@ class JdeService
             $meta['jde_pushed_by'] = $actor;
             $meta['jde_last_attempt_at'] = now()->toDateTimeString();
 
-            // Simpan nomor SO jika F4201_DOCO sudah terbentuk, bahkan jika step lanjutan gagal (mencegah double SO saat retry)
-            if (empty($order->jde_so_number) && is_array($responseData)) {
-                $soDocNumber = $this->extractSoNumberFromResponse($responseData);
-                if ($soDocNumber) {
-                    $order->jde_so_number = $soDocNumber;
-                }
-            }
-
             if ($isOk) {
+                if (empty($order->jde_so_number) && is_array($responseData)) {
+                    $soDocNumber = $this->extractSoNumberFromResponse($responseData);
+                    if ($soDocNumber) {
+                        $order->jde_so_number = $soDocNumber;
+                    }
+                }
                 $order->jde_push_status = Order::JDE_STATUS_SUCCESS;
                 $order->jde_push_date = now()->format('Y-m-d');
                 unset($meta['jde_push_error']);
